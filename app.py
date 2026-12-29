@@ -6,7 +6,7 @@ import tempfile
 import pandas as pd
 import streamlit as st
 
-from ppedi import CATEGORIES, ROLES, Session, make_llm, make_reranker
+from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
 from ppedi.evaluation import run_eval, summarize
 from ppedi.ui import cite_chips, empty_state, header, inject_css, panel_brand, role_badge
 
@@ -56,7 +56,9 @@ with st.sidebar:
                            placeholder="All documents your role may access")
 
     with st.expander("Model and retrieval"):
-        provider = st.selectbox("LLM", ["mock", "groq", "ollama"], help="mock = offline extractive test mode")
+        _providers = ["mock", "groq", "ollama"]
+        provider = st.selectbox("LLM", _providers, index=_providers.index("groq") if os.environ.get("GROQ_API_KEY") else 0,
+                                help="mock = offline test mode that only copies lines from the documents")
         rerank_kind = st.selectbox("Reranker", ["proximity", "flashrank", "bge", "cohere"])
         mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "bm25", "vector"])
         top_k = st.slider("Top-K chunks", 3, 10, 5)
@@ -86,11 +88,18 @@ with st.sidebar:
     ask_clicked = st.button("Ask privately", type="primary", use_container_width=True)
 
 if ask_clicked and st.session_state.get("question", "").strip():
-    st.session_state["last"] = sess.ask(st.session_state["question"], role, doc_ids=scope or None,
-                                        top_k=top_k, mode=mode)
+    try:
+        st.session_state["last"] = sess.ask(st.session_state["question"], role, doc_ids=scope or None,
+                                            top_k=top_k, mode=mode)
+    except Exception as exc:
+        st.session_state.pop("last", None)
+        st.error(f"The LLM call failed: {type(exc).__name__}: {exc}")
 
 # =============================== CANVAS ===============================
-header(st, store=sess.store.backend, presidio=sess.sanitizer.presidio_enabled, llm=sess.llm.name, role=role)
+header(st, store=sess.store.backend, presidio=sess.sanitizer.presidio_enabled, llm=sess.llm.name, role=role, version=__version__)
+if sess.llm.name.startswith("mock"):
+    st.warning("Offline test mode: the mock LLM only copies lines from the documents. "
+               "Add GROQ_API_KEY in Secrets and pick **groq** under Model and retrieval for real answers.")
 tab_ans, tab_eval, tab_audit, tab_docs = st.tabs(["Answer", "Evaluation", "Audit log", "Documents"])
 
 with tab_ans:
@@ -105,6 +114,7 @@ with tab_ans:
         with st.container(border=True):
             st.markdown(f"{role_badge(a.role)} <span style='color:var(--muted)'>{a.question}</span>", unsafe_allow_html=True)
             st.markdown(a.final_answer)
+            st.caption(f"Question as the LLM saw it: {a.sanitized_question}")
             st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
                         unsafe_allow_html=True)
         c1, c2, c3, c4 = st.columns(4)

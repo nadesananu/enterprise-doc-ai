@@ -33,6 +33,7 @@ streamlit run app.py
 | `ppedi/privacy.py` | Hard redaction, pseudonyms, coreference, AES-256-GCM vault, re-hydration |
 | `ppedi/guardrails.py` | Rate limit, prompt-injection patterns, unauthorized-category intent |
 | `ppedi/llm.py` | `mock`, `groq` (model fallback), `ollama` |
+| `ppedi/ui.py`, `assets/`, `.streamlit/config.toml` | Dark studio-style theme, logo, header, left control panel |
 | `ppedi/pipeline.py` | `Session`: ingestion + the 8-step `ask()` |
 | `ppedi/evaluation.py` | 19-case suite: hit@k, MRR, answer checks, RBAC blocking, PII leakage, latency |
 | `notebooks/` | 00 setup, 01 ingestion, 02 retrieval, 03 privacy, 04 end-to-end, 05 benchmark |

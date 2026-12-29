@@ -1,0 +1,7 @@
+__pycache__/
+*.pyc
+runs/
+results/
+.env
+.streamlit/secrets.toml
+chroma_data/

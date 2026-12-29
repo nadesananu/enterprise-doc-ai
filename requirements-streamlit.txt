@@ -1,0 +1,11 @@
+# Use this file as requirements.txt on Streamlit Community Cloud (Python 3.11).
+pypdf>=4.0
+cryptography>=42.0
+chromadb>=0.5
+pandas
+matplotlib
+presidio-analyzer>=2.2
+spacy>=3.8,<3.9
+en_core_web_sm @ https://github.com/explosion/spacy-models/releases/download/en_core_web_sm-3.8.0/en_core_web_sm-3.8.0-py3-none-any.whl
+langchain-groq>=0.2
+streamlit>=1.35
