@@ -1,11 +1,38 @@
 """PPEDI - Streamlit UI.   streamlit run app.py
 Secrets (Streamlit Cloud > Settings > Secrets, or env vars): GROQ_API_KEY, COHERE_API_KEY (optional)."""
+import hashlib
 import importlib.util
+import json
 import os
 import tempfile
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+
+def _stale_files():
+    """Compare ppedi/*.py in the repo with MANIFEST.json so out-of-date or misplaced files are named exactly."""
+    try:
+        root = Path(__file__).resolve().parent
+        expected = json.loads((root / "MANIFEST.json").read_text())
+    except Exception:
+        return None  # no manifest uploaded yet (or path unavailable): skip the check, never block the app
+    stale = []
+    for rel, digest in expected.items():
+        f = root / rel
+        if not f.exists():
+            stale.append(f"{rel}  (missing)")
+        elif hashlib.sha256(f.read_bytes().replace(b"\r\n", b"\n")).hexdigest() != digest:
+            stale.append(f"{rel}  (old version)")
+    return stale
+
+
+_stale = _stale_files()
+if _stale:
+    st.error("**These files in your GitHub repo are out of date or missing:**\n\n" + "\n".join(f"- `{x}`" for x in _stale)
+             + "\n\nUpload the new version of each one **into the `ppedi/` folder** (not the repo root), commit, "
+               "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
+    st.stop()
 
 APP_NEEDS_PPEDI = "1.10.0"   # version of the ppedi/ package this app.py was written for
 
@@ -18,7 +45,7 @@ try:
 except ImportError as _exc:  # a file in ppedi/ is older than app.py: say so plainly instead of a redacted traceback
     st.error("**Some files in your GitHub repo are out of date.** `app.py` is newer than the `ppedi/` folder. "
              "Replace the **whole `ppedi/` folder** (all `.py` files inside it) with the one from the latest zip, "
-             "commit, then **Reboot app**.")
+             "commit, then **Reboot app**. Files such as `config.py` or `ui.py` belong **inside `ppedi/`**, not the repo root.")
     st.code(f"{type(_exc).__name__}: {_exc}")
     st.stop()
 
