@@ -34,13 +34,13 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.10.0"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.11.1"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
     from ppedi.config import ROLE_VIEW_REDACTED
     from ppedi.evaluation import run_eval, summarize
-    from ppedi.ui import (cite_chips, empty_state, header, inject_css, logo_image, page_icon, panel_brand, role_badge,
+    from ppedi.ui import (cite_chips, empty_state, header, inject_css, page_icon, panel_brand, role_badge,
                       set_logo_style)
 except ImportError as _exc:  # a file in ppedi/ is older than app.py: say so plainly instead of a redacted traceback
     st.error("**Some files in your GitHub repo are out of date.** `app.py` is newer than the `ppedi/` folder. "
@@ -68,12 +68,6 @@ st.set_page_config(page_title="PPEDI - Private Document Intelligence",
                    page_icon=page_icon(),
                    layout="wide", initial_sidebar_state="expanded" if PANEL_SIDE == "left" else "collapsed")
 inject_css(st, PANEL_SIDE)
-try:  # official Streamlit logo slot (top-left, above the sidebar); needs Streamlit >= 1.35
-    _logo = logo_image()
-    if _logo is not None:
-        st.logo(_logo, size="large", icon_image=_logo)
-except Exception:
-    pass
 
 if __version__ != APP_NEEDS_PPEDI:
     st.warning(f"Version mismatch: app.py expects ppedi {APP_NEEDS_PPEDI} but the repo has {__version__}. "
@@ -137,12 +131,6 @@ with panel_ctx:
     if PANEL_SIDE == "left":
         panel_brand(st)
 
-    st.markdown("### Your question")
-    st.text_area("Question", key="question", height=110, label_visibility="collapsed",
-                 placeholder="Ask anything about your documents ...")
-    for i, ex in enumerate(EXAMPLES):
-        st.button(ex, key=f"ex{i}", on_click=_use_example, args=(ex,), use_container_width=True)
-
     st.markdown("### Who is asking")
     role = st.selectbox("Active role", ROLES, index=ROLES.index("Regular_Staff"), label_visibility="collapsed")
 
@@ -180,8 +168,18 @@ with panel_ctx:
         if st.button("Delete session uploads", use_container_width=True):
             st.info(f"Removed {sess.delete_uploads()} upload(s)")
 
-    st.markdown("&nbsp;", unsafe_allow_html=True)
-    ask_clicked = st.button("Ask privately", type="primary", use_container_width=True)
+
+# =============================== QUESTION BAR (top of the main area, always visible) ===============================
+with main_col:
+    st.markdown("#### Ask a question")
+    st.text_area("Question", key="question", height=100, label_visibility="collapsed",
+                 placeholder="Ask anything about your documents ...")
+    _ask_col, _ = st.columns([2, 5])
+    with _ask_col:
+        ask_clicked = st.button("Ask privately", type="primary", use_container_width=True)
+    for _i, (_c, _ex) in enumerate(zip(st.columns(len(EXAMPLES)), EXAMPLES)):
+        with _c:
+            st.button(_ex, key=f"ex{_i}", on_click=_use_example, args=(_ex,), use_container_width=True)
 
 if ask_clicked and st.session_state.get("question", "").strip():
     try:
@@ -210,7 +208,7 @@ with main_col:
     with tab_ans:
         a = st.session_state.get("last")
         if a is None:
-            empty_state(st)
+            empty_state(st, PANEL_SIDE)
         elif a.blocked:
             st.markdown(f'<div class="denied">{role_badge(a.role)}<b>{a.block_reason}</b><br>'
                         f'<span style="color:var(--muted)">Nothing was retrieved and nothing was sent to the LLM.</span></div>',
