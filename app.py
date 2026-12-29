@@ -1,5 +1,6 @@
 """PPEDI - Streamlit UI.   streamlit run app.py
 Secrets (Streamlit Cloud > Settings > Secrets, or env vars): GROQ_API_KEY, COHERE_API_KEY (optional)."""
+import importlib.util
 import os
 import tempfile
 
@@ -15,6 +16,14 @@ st.set_page_config(page_title="PPEDI - Private Document Intelligence",
                    page_icon=_ICON if os.path.exists(_ICON) else "🛡️",
                    layout="wide", initial_sidebar_state="expanded")
 inject_css(st)
+
+# Fail with a readable message (instead of a traceback) if the deployment is missing packages.
+_REQUIRED = {"pypdf": "pypdf>=4.0", "cryptography": "cryptography>=42.0", "pandas": "pandas"}
+_missing = [pkg for mod, pkg in _REQUIRED.items() if importlib.util.find_spec(mod) is None]
+if _missing:
+    st.error("Missing Python packages on this deployment: **" + ", ".join(_missing) + "**. "
+             "Add them to `requirements.txt` in your GitHub repo (root folder), commit, then **Reboot app**.")
+    st.stop()
 
 for _k in ("GROQ_API_KEY", "COHERE_API_KEY"):
     try:
@@ -115,6 +124,10 @@ with tab_ans:
             st.markdown(f"{role_badge(a.role)} <span style='color:var(--muted)'>{a.question}</span>", unsafe_allow_html=True)
             st.markdown(a.final_answer)
             st.caption(f"Question as the LLM saw it: {a.sanitized_question}")
+            if a.verification == "verified":
+                st.caption("✓ Verified: the value sits in the same row/block as the person asked about.")
+            for w in a.warnings:
+                st.warning(w)
             st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
                         unsafe_allow_html=True)
         c1, c2, c3, c4 = st.columns(4)
