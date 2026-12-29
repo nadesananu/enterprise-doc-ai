@@ -1,0 +1,113 @@
+"""Text extraction, cleaning and heading-aware chunking."""
+from __future__ import annotations
+
+import io
+import re
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Union
+
+from .config import CHUNK_OVERLAP, CHUNK_SIZE, MAX_UPLOAD_BYTES
+
+HEADING_RE = re.compile(
+    r"^(?:SCHEDULE\s+\d+.*"
+    r"|Part\s+[A-Z]\s*-.*"
+    r"|\d{1,2}\.\s+[A-Z][A-Z ,&/()-]{3,}"
+    r"|[A-Z][A-Z ,&/()-]{12,})$",
+    re.M,
+)
+
+
+@dataclass
+class Chunk:
+    index: int
+    text: str       # exact slice of the cleaned document text
+    start: int
+    end: int
+    heading: str    # nearest preceding heading, e.g. "Part D - Customer Employee Directory"
+
+
+def extract_pages(source: Union[str, Path, bytes], filename: str = "") -> list[str]:
+    """Return one string per page (PDF) or a single string (TXT)."""
+    name = (filename or (str(source) if not isinstance(source, bytes) else "")).lower()
+    if isinstance(source, (str, Path)):
+        data = Path(source).read_bytes()
+    else:
+        data = source
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise ValueError(f"File too large ({len(data)/1e6:.1f} MB > {MAX_UPLOAD_BYTES/1e6:.0f} MB)")
+    if name.endswith(".pdf") or data[:5] == b"%PDF-":
+        from pypdf import PdfReader
+
+        reader = PdfReader(io.BytesIO(data))
+        return [(p.extract_text() or "") for p in reader.pages]
+    return [data.decode("utf-8", errors="replace")]
+
+
+def clean_pages(pages: list[str]) -> str:
+    """Drop running headers/footers, repair line-wrapped emails, join pages."""
+    if len(pages) >= 3:
+        counts: Counter = Counter()
+        for p in pages:
+            keys = {re.sub(r"\bPage\s+\d+\b", "", ln).strip() for ln in p.splitlines()}
+            counts.update(k for k in keys if k)
+        repeated = {k for k, n in counts.items() if n >= max(3, int(0.6 * len(pages)))}
+        pages = [
+            "\n".join(ln for ln in p.splitlines()
+                      if re.sub(r"\bPage\s+\d+\b", "", ln).strip() not in repeated)
+            for p in pages
+        ]
+    text = "\n\n".join(pages)
+    text = re.sub(r"(?m)^\s*Page\s+\d+\s*$\n?", "", text)  # standalone page-number lines
+    return normalize_text(text)
+
+
+def normalize_text(text: str) -> str:
+    text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
+    # "daniel.koh\n@example.com" -> "daniel.koh@example.com" (PDF line-wrap inside an email)
+    text = re.sub(r"([A-Za-z0-9._%+-])[ \t]*\n[ \t]*(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", r"\1\2", text)
+    text = re.sub(r"[ \t]+\n", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()
+
+
+def split_spans(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    n, start = len(text), 0
+    while start < n:
+        end = min(start + size, n)
+        if end < n:
+            floor = start + int(size * 0.6)
+            for sep in ("\n\n", "\n", ". ", " "):
+                idx = text.rfind(sep, floor, end)
+                if idx != -1:
+                    end = idx + len(sep)
+                    break
+        spans.append((start, end))
+        if end >= n:
+            break
+        start = max(end - overlap, start + 1)
+    return spans
+
+
+def find_headings(text: str) -> list[tuple[int, str]]:
+    return [(m.start(), m.group(0).strip()) for m in HEADING_RE.finditer(text)]
+
+
+def chunk_document(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[Chunk]:
+    headings = find_headings(text)
+    chunks: list[Chunk] = []
+    for i, (s, e) in enumerate(split_spans(text, size, overlap)):
+        heading = ""
+        for pos, h in headings:
+            if pos <= s:
+                heading = h
+            else:
+                break
+        # If the chunk starts mid-section but contains a newer heading near its top, prefer it.
+        for pos, h in headings:
+            if s < pos < s + 80:
+                heading = h
+        chunks.append(Chunk(index=i, text=text[s:e], start=s, end=e, heading=heading))
+    return chunks
