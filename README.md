@@ -1,0 +1,59 @@
+# PPEDI - Privacy-Preserving Enterprise Document Intelligence
+
+RAG over private documents with role-based access control (RBAC), PII/PDPA protection and a tamper-evident audit trail.
+The LLM only ever sees **sanitized** text; real values are restored locally, per role.
+
+```
+Upload -> extract/clean -> heading-aware chunks -> RBAC stamping -> per-session index
+Query  -> 1 guardrails -> 2 local rewrite -> 3 RBAC + doc pre-filter -> 4 BM25+vectors (RRF) -> rerank
+       -> 5 redact + pseudonymize (AES-256-GCM vault) -> 6 LLM (mock/Groq/Ollama)
+       -> 7 role-checked re-hydration -> 8 hash-chained audit log
+```
+
+## Quick start (Google Colab)
+1. Zip this folder as `ppedi_project.zip` (or push it to GitHub).
+2. Open `notebooks/00_setup_and_smoke_test.ipynb` in Colab, run the bootstrap cell, upload the zip when asked
+   (or replace that cell with `!git clone <your repo> /content/ppedi_project`).
+3. Add `GROQ_API_KEY` under **Secrets** (key icon) if you want real LLM answers; `COHERE_API_KEY` is optional.
+4. Run 00 -> 05 in order. Everything works with `PROVIDER = "mock"` and no keys.
+
+## Quick start (local)
+```bash
+pip install -r requirements.txt && python -m spacy download en_core_web_sm
+python tests/test_core.py          # 16 offline tests
+streamlit run app.py
+```
+
+## Layout
+| Path | Purpose |
+|---|---|
+| `ppedi/chunking.py` | PDF/TXT extraction, header/footer + wrapped-email cleanup, heading-aware 1100/200 chunking |
+| `ppedi/store.py` | ChromaDB store (+ dependency-free fallback), RBAC `allow_<role>` stamping, SQLite registry |
+| `ppedi/retrieval.py` | Local query rewrite, BM25, RRF, rerankers (proximity / FlashRank / BGE / Cohere) |
+| `ppedi/privacy.py` | Hard redaction, pseudonyms, coreference, AES-256-GCM vault, re-hydration |
+| `ppedi/guardrails.py` | Rate limit, prompt-injection patterns, unauthorized-category intent |
+| `ppedi/llm.py` | `mock`, `groq` (model fallback), `ollama` |
+| `ppedi/pipeline.py` | `Session`: ingestion + the 8-step `ask()` |
+| `ppedi/evaluation.py` | 19-case suite: hit@k, MRR, answer checks, RBAC blocking, PII leakage, latency |
+| `notebooks/` | 00 setup, 01 ingestion, 02 retrieval, 03 privacy, 04 end-to-end, 05 benchmark |
+| `data/samples/` | Verizon dummy contract (PDF) + fictional HR, sales and handbook files |
+
+## Roles
+| Role | Can search | Sees real values for |
+|---|---|---|
+| Admin | all categories | person, email, phone, IP, org |
+| Compliance_Officer | contracts, hr_records, general | person, email, phone, IP, org |
+| HR_Manager | hr_records, general | person, email, phone |
+| Sales_Ops | contracts, sales, general | nothing (placeholders) |
+| Regular_Staff | general | nothing (placeholders) |
+
+Edit `ppedi/config.py` to change any of this.
+
+## Design notes and known limits
+* **Document filter.** `ask(..., doc_ids=[...])` restricts search to chosen documents; the Streamlit app exposes it. Searching everything is what pulled unrelated contracts into the original answers.
+* **Cloud rerankers see sanitized text only.** Reranking happens before redaction in the flow diagram, so for `cohere` the pipeline sanitizes candidates and the query first. Local rerankers use raw text.
+* **Vault encryption.** Python's `Fernet` is AES-128-CBC + HMAC, not AES-256. This project uses `AESGCM` with a 256-bit key; use that wording in slides.
+* **Hard-redacted content is never restored for any role.** A question about the *rows* of a CDR table gets `[REDACTED_CDR]`; definitions in normal prose are answerable.
+* **Detection is not perfect.** Regex + a harvested-name gazetteer + optional Presidio/spaCy-small. Unusual name formats, bare org names (e.g. "Verizon" without Pte. Ltd.) and free-text identifiers can slip through. Treat this as a strong prototype, not a compliance certification.
+* **Audit log** stores hashes and counts only: no raw question text, no PII.
+* **Groq model IDs** change; confirm `openai/gpt-oss-20b`, `openai/gpt-oss-120b` (and any Qwen ID you add) at console.groq.com/docs/models.

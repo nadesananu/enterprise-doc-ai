@@ -1,0 +1,17 @@
+DUMMY DOCUMENT - FICTIONAL - FOR SOFTWARE TESTING ONLY. All names and figures are invented.
+
+MERIDIAN LOGISTICS STAFF HANDBOOK (EXTRACT)
+
+1. WORKING HOURS
+Core hours are 10:00 to 16:00 Monday to Friday. Staff may work flexibly outside core hours with manager approval.
+
+2. ANNUAL LEAVE
+Full-time staff receive 14 days of annual leave in the first year, increasing by one day per year of service up to 21 days.
+Leave requests should be submitted through the staff portal at least 5 working days in advance.
+
+3. REPORTING A SECURITY INCIDENT
+If you suspect a phishing email or data breach, report it immediately to the IT helpdesk at helpdesk@meridian-logistics.example.com
+or call +65 6555 0100. Do not forward the suspicious email.
+
+4. EXPENSE CLAIMS
+Claims must be filed within 30 days of the expense with receipts attached. Meals during overtime are reimbursed up to SGD 15 per meal.

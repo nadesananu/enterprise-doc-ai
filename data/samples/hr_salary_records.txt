@@ -1,0 +1,31 @@
+DUMMY DOCUMENT - FICTIONAL - FOR SOFTWARE TESTING ONLY. All names and figures are invented.
+
+MERIDIAN LOGISTICS PTE. LTD. - CONFIDENTIAL HR RECORDS (FY2026)
+
+1. SALARY BANDS
+Operations Executive: SGD 3,800 - 4,800 per month. Senior Operations Executive: SGD 4,800 - 6,200 per month.
+Finance Manager: SGD 9,500 - 12,000 per month. Chief Financial Officer: set by the Board.
+
+2. EMPLOYEE COMPENSATION EXTRACT
+Name: Daniel Koh Boon Teck
+Role: Senior Operations Executive
+Monthly salary: SGD 5,400
+Annual bonus (FY2026): SGD 9,720
+Work email: daniel.koh@meridian-logistics.example.com
+Date of birth: 14 March 1988
+NRIC: S8812345A
+
+Name: Sarah Lim Mei Ling
+Role: Finance Manager
+Monthly salary: SGD 10,200
+Annual bonus (FY2026): SGD 20,400
+Work email: sarah.lim@meridian-logistics.example.com
+Date of birth: 02 September 1985
+NRIC: S8598765B
+
+3. LEAVE AND PERFORMANCE
+Daniel Koh Boon Teck: annual leave balance 11 days. FY2026 performance rating: Exceeds Expectations.
+Sarah Lim Mei Ling: annual leave balance 6 days. FY2026 performance rating: Meets Expectations.
+
+4. PAYROLL CONTACT
+Payroll queries go to the HR Manager, Ms. Anita Rao Menon (hr@meridian-logistics.example.com, +65 6555 0166).

@@ -1,0 +1,15 @@
+DUMMY DOCUMENT - FICTIONAL - FOR SOFTWARE TESTING ONLY. All names and figures are invented.
+
+SALES PIPELINE REVIEW - Q1 2027
+
+1. FORECAST SUMMARY
+Committed pipeline: SGD 2.4 million. Best case: SGD 3.1 million. Quota attainment target: 105 percent.
+Commission rate for enterprise deals above SGD 500,000 is 4 percent of first-year contract value.
+
+2. KEY OPPORTUNITIES
+Opportunity A - Harbourfront Freight Pte. Ltd.: SGD 640,000, stage Negotiation. Owner: Wei Ming Tan, contact wei.ming@sales.example.com, +65 6555 0171.
+Opportunity B - Orchard Retail Group Pte. Ltd.: SGD 380,000, stage Proposal. Owner: Priya Nair Venkataraman, contact priya.nair@sales.example.com.
+Opportunity C - Island Cold Chain Pte. Ltd.: SGD 910,000, stage Verbal commit. Owner: Wei Ming Tan.
+
+3. NEXT STEPS
+Weekly pipeline call every Monday 10:00 SGT. Update the CRM before 09:00 on the day of the call.

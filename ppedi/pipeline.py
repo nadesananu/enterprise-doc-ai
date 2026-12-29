@@ -1,0 +1,207 @@
+"""The 8-step runtime pipeline (Flow B) + ingestion (Flow A) wrapped in one Session object."""
+from __future__ import annotations
+
+import re
+import time
+import uuid
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Iterable, Optional, Union
+
+from .audit import AuditLog, sha256_hex
+from .chunking import chunk_document, clean_pages, extract_pages, normalize_text
+from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, validate_role
+from .guardrails import RateLimiter, denied_categories, detect_injection
+from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt
+from .privacy import Sanitizer, Vault, hard_redaction_spans
+from .retrieval import ProximityReranker, Reranker, Retriever
+from .store import ChunkRecord, Registry, make_store, stamp_flags
+
+
+@dataclass
+class Answer:
+    role: str
+    question: str
+    final_answer: str = ""
+    sanitized_answer: str = ""
+    blocked: bool = False
+    block_reason: str = ""
+    retrieved: list = field(default_factory=list)     # [{chunk_id, score, ranks, doc, heading}]
+    cited: list = field(default_factory=list)
+    sent_to_llm: str = ""                             # exact sanitized prompt (what left the machine)
+    sanitized_question: str = ""
+    pii_counts: dict = field(default_factory=dict)
+    rehydrated_types: list = field(default_factory=list)
+    model: str = ""
+    timings: dict = field(default_factory=dict)
+    query_variants: list = field(default_factory=list)
+
+    def show(self) -> str:
+        head = f"[{self.role}] {self.question}\n"
+        if self.blocked:
+            return head + f"  BLOCKED: {self.block_reason}"
+        cites = ", ".join(self.cited or [r["chunk_id"] for r in self.retrieved[:3]])
+        return head + f"  -> {self.final_answer}\n  citations: {cites}\n  model: {self.model} | {self.timings.get('total_s', 0):.2f}s"
+
+
+class Session:
+    def __init__(self, session_id: Optional[str] = None, workdir: str | Path = "runs", backend: str = "auto",
+                 llm: Optional[BaseLLM] = None, reranker: Optional[Reranker] = None,
+                 use_presidio: Union[str, bool] = "auto", rate_limit_per_min: int = 30) -> None:
+        self.session_id = session_id or uuid.uuid4().hex[:8]
+        self.workdir = Path(workdir)
+        self.workdir.mkdir(parents=True, exist_ok=True)
+        self.store = make_store(self.session_id, backend)
+        self.registry = Registry(self.workdir / f"ppedi_{self.session_id}.db")
+        self.audit = AuditLog(self.workdir / f"audit_{self.session_id}.jsonl",
+                              self.workdir / f"ppedi_{self.session_id}.db")
+        self.vault = Vault()
+        self.sanitizer = Sanitizer(use_presidio)
+        self.reranker = reranker or ProximityReranker()
+        self.retriever = Retriever(self.store, self.reranker)
+        self.llm = llm or MockLLM()
+        self.limiter = RateLimiter(max_calls=rate_limit_per_min)
+
+    # ------------------------------------------------------------------ Flow A: ingestion
+    def ingest_text(self, name: str, text: str, category: str, is_sample: bool = False,
+                    actor_role: str = "-") -> tuple[str, int]:
+        text = normalize_text(text)
+        doc_id = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(name).stem)
+        self.sanitizer.learn(text)
+        hard = hard_redaction_spans(text)
+        flags = stamp_flags(category)
+        recs = []
+        for ch in chunk_document(text):
+            rel = [(max(s, ch.start) - ch.start, min(e, ch.end) - ch.start, lbl)
+                   for s, e, lbl in hard if s < ch.end and e > ch.start]
+            recs.append(ChunkRecord(chunk_id=f"{doc_id}#chunk-{ch.index}", doc_id=doc_id, doc_title=doc_id,
+                                    category=category, index=ch.index, heading=ch.heading, text=ch.text,
+                                    flags=dict(flags), hard_spans=rel))
+        self.store.add_document(doc_id, doc_id, category, recs, is_sample=is_sample)
+        self.registry.add(doc_id, doc_id, category, len(recs), is_sample)
+        self.audit.append("Document uploaded", actor_role,
+                          {"doc_id": doc_id, "category": category, "chunks": len(recs), "sample": is_sample,
+                           "content_sha256": sha256_hex(text)[:16]})
+        return doc_id, len(recs)
+
+    def ingest_file(self, path: str | Path, category: str, is_sample: bool = False, actor_role: str = "-"):
+        path = Path(path)
+        pages = extract_pages(path, path.name)
+        return self.ingest_text(path.name, clean_pages(pages), category, is_sample, actor_role)
+
+    def ingest_bytes(self, data: bytes, filename: str, category: str, actor_role: str = "-"):
+        return self.ingest_text(filename, clean_pages(extract_pages(data, filename)), category, False, actor_role)
+
+    def load_samples(self, folder: str | Path = "data/samples") -> list[tuple[str, int]]:
+        manifest = {"Verizon_Dummy_PDPA_Contract.pdf": "contracts", "hr_salary_records.txt": "hr_records",
+                    "sales_pipeline_q1.txt": "sales", "staff_handbook.txt": "general"}
+        out = []
+        for fname, cat in manifest.items():
+            p = Path(folder) / fname
+            if p.exists():
+                out.append(self.ingest_file(p, cat, is_sample=True))
+        return out
+
+    def delete_uploads(self) -> int:
+        ids = self.registry.remove_uploads()
+        self.store.delete_documents(ids)
+        self.vault = Vault()  # fresh encrypted vault
+        self.audit.append("Session uploads deleted", "-", {"docs": len(ids)})
+        return len(ids)
+
+    def documents(self) -> list[dict]:
+        return self.registry.rows()
+
+    # ------------------------------------------------------------------ Flow B: query
+    def ask(self, question: str, role: str, doc_ids: Optional[Iterable[str]] = None, top_k: int = 5,
+            mode: str = "hybrid_rerank", n_candidates: int = 25) -> Answer:
+        validate_role(role)
+        t0 = time.perf_counter()
+        ans = Answer(role=role, question=question, model=getattr(self.llm, "name", "?"))
+        qhash = sha256_hex(question)[:16]
+
+        # 1. guardrails ---------------------------------------------------------------
+        if not self.limiter.allow():
+            return self._block(ans, "Rate limit exceeded - slow down", "Rate limit", {"q": qhash}, t0)
+        inj = detect_injection(question)
+        if inj:
+            return self._block(ans, f"Access denied for role {role} (prompt-injection pattern detected)",
+                               "Prompt injection blocked", {"q": qhash, "pattern": inj[:40]}, t0)
+        denied = denied_categories(question, role)
+        if denied:
+            return self._block(ans, f"Access denied for role {role} (category: {', '.join(sorted(denied))})",
+                               "RBAC block", {"q": qhash, "denied": sorted(denied)}, t0)
+
+        # 2-4. local rewrite + RBAC pre-filter + hybrid search + rerank --------------------
+        t1 = time.perf_counter()
+        cloud = self.reranker.is_cloud
+        res = self.retriever.retrieve(
+            question, role, doc_ids, top_k=top_k, n_candidates=n_candidates, mode=mode,
+            rerank_query=self.sanitizer.sanitize(question, self.vault).text if cloud else None,
+            rerank_text_fn=(lambda r: self._sanitize_record(r).text) if cloud else None)
+        ans.query_variants = res.variants
+        ans.timings["retrieval_s"] = time.perf_counter() - t1
+        ans.retrieved = [{"chunk_id": c.record.chunk_id, "score": round(c.score, 4), "ranks": c.ranks,
+                          "doc": c.record.doc_id, "heading": c.record.heading} for c in res.chunks]
+        if not res.chunks:
+            ans.final_answer = ans.sanitized_answer = (
+                f"No documents accessible to role {role} matched this question. Nothing was sent to the LLM.")
+            self.audit.append("AI query executed", role, {"q": qhash, "chunks": 0, "sent_to_llm": False})
+            ans.timings["total_s"] = time.perf_counter() - t0
+            return ans
+
+        # 5. PII / PDPA protection ----------------------------------------------------------
+        t2 = time.perf_counter()
+        items, ctx_pairs, counts = [], [], {}
+        for c in res.chunks:
+            sr = self._sanitize_record(c.record)
+            for k, v in sr.counts.items():
+                counts[k] = counts.get(k, 0) + v
+            items.append((c.record.chunk_id, c.record.heading, sr.text))
+            ctx_pairs.append((c.record.chunk_id, sr.text))
+        qs = self.sanitizer.sanitize(question, self.vault)  # after chunks so known names are masked too
+        for k, v in qs.counts.items():
+            counts[k] = counts.get(k, 0) + v
+        ans.sanitized_question, ans.pii_counts = qs.text, counts
+        ans.timings["sanitize_s"] = time.perf_counter() - t2
+        if counts:
+            self.audit.append("PII detected", role, {"counts": counts, "chunks": len(items)})
+
+        # 6. LLM on sanitized text ONLY ----------------------------------------------------------
+        t3 = time.perf_counter()
+        user_prompt = build_user_prompt(qs.text, items)
+        ans.sent_to_llm = user_prompt
+        ans.sanitized_answer = self.llm.invoke(SYSTEM_PROMPT, user_prompt, question=qs.text, context=ctx_pairs)
+        ans.timings["llm_s"] = time.perf_counter() - t3
+        last = getattr(self.llm, "last_model", None)
+        ans.model = f"groq:{last}" if last else self.llm.name
+
+        # 7. role-checked local re-hydration -------------------------------------------------------
+        allowed = ROLE_REHYDRATE[role]
+        ans.rehydrated_types = sorted(allowed)
+        ans.final_answer = self.vault.rehydrate(ans.sanitized_answer, allowed)
+        ids = {c.record.chunk_id for c in res.chunks}
+        ans.cited = [i for i in dict.fromkeys(re.findall(r"\[([^\[\]]+#chunk-\d+)\]", ans.sanitized_answer)) if i in ids]
+
+        # 8. audit ---------------------------------------------------------------------------------
+        ans.timings["total_s"] = time.perf_counter() - t0
+        self.audit.append("AI query executed", role, {
+            "q": qhash, "chunks": [c.record.chunk_id for c in res.chunks], "model": ans.model,
+            "sent_to_llm": True, "rehydrated_types": sorted(allowed), "latency_s": round(ans.timings["total_s"], 3)})
+        return ans
+
+    # ------------------------------------------------------------------ helpers
+    def _sanitize_record(self, rec: ChunkRecord):
+        return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    def _block(self, ans: Answer, reason: str, event: str, detail: dict, t0: float) -> Answer:
+        ans.blocked, ans.block_reason = True, reason
+        ans.final_answer = ans.sanitized_answer = reason
+        ans.timings["total_s"] = time.perf_counter() - t0
+        self.audit.append(event, ans.role, dict(detail, sent_to_llm=False))
+        return ans
+
+    def verify_audit(self):
+        ok, msg = self.audit.verify()
+        self.audit.append("Integrity check", "-", {"ok": ok})
+        return ok, msg
