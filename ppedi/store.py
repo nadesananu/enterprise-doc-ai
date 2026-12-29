@@ -139,6 +139,13 @@ class ChromaStore(BaseStore):
         self.collection_name = f"ppedi_sess_{session_id}"
         self._col = self._client.get_or_create_collection(
             self.collection_name, metadata={"hnsw:space": "cosine"})
+        # Self-test the embedder NOW so a broken ONNX/tokenizers install fails here (and falls back
+        # to the in-memory store) instead of crashing later inside upsert().
+        try:
+            self._col.upsert(ids=["__probe__"], documents=["embedding self-test"], metadatas=[{"probe": True}])
+            self._col.delete(ids=["__probe__"])
+        except Exception as exc:
+            raise RuntimeError(f"Chroma embedding self-test failed: {type(exc).__name__}: {exc}") from exc
 
     def _index(self, records):
         if not records:
