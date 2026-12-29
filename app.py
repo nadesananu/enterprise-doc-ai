@@ -10,7 +10,9 @@ from ppedi import CATEGORIES, ROLES, Session, make_llm, make_reranker
 from ppedi.evaluation import run_eval, summarize
 from ppedi.ui import cite_chips, empty_state, header, inject_css, panel_brand, role_badge
 
-st.set_page_config(page_title="PPEDI - Private Document Intelligence", page_icon="assets/logo_mark.png",
+_ICON = "assets/logo_mark.png"
+st.set_page_config(page_title="PPEDI - Private Document Intelligence",
+                   page_icon=_ICON if os.path.exists(_ICON) else "🛡️",
                    layout="wide", initial_sidebar_state="expanded")
 inject_css(st)
 
@@ -97,11 +99,11 @@ with tab_ans:
         empty_state(st)
     elif a.blocked:
         st.markdown(f'<div class="denied">{role_badge(a.role)}<b>{a.block_reason}</b><br>'
-                    f'<span style="color:#9aa0ae">Nothing was retrieved and nothing was sent to the LLM.</span></div>',
+                    f'<span style="color:var(--muted)">Nothing was retrieved and nothing was sent to the LLM.</span></div>',
                     unsafe_allow_html=True)
     else:
         with st.container(border=True):
-            st.markdown(f"{role_badge(a.role)} <span style='color:#9aa0ae'>{a.question}</span>", unsafe_allow_html=True)
+            st.markdown(f"{role_badge(a.role)} <span style='color:var(--muted)'>{a.question}</span>", unsafe_allow_html=True)
             st.markdown(a.final_answer)
             st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
                         unsafe_allow_html=True)
