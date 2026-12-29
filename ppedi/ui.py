@@ -26,8 +26,30 @@ def logo_img(size: int = 52) -> str:
             f'alt="PPEDI logo" style="display:block;border-radius:{round(size * 0.22)}px;flex:none">')
 
 
+SHIELD = "\U0001F6E1\uFE0F"   # the shield emoji
+_STYLE = "shield"               # "shield" (emoji logo) or "mark" (document+shield picture)
+
+
+def set_logo_style(style: str) -> None:
+    global _STYLE
+    _STYLE = style if style in ("shield", "mark") else "shield"
+
+
+def logo_html(size: int = 52) -> str:
+    """The logo for headers / panels / empty state, in the active style."""
+    if _STYLE == "mark":
+        return logo_img(size)
+    return (f'<span style="display:flex;align-items:center;justify-content:center;width:{size}px;height:{size}px;flex:none;'
+            f'border-radius:{round(size * 0.26)}px;font-size:{round(size * 0.62)}px;line-height:1;'
+            'background:linear-gradient(135deg,rgba(109,93,251,.16),rgba(34,211,238,.16));'
+            f'border:1px solid rgba(109,93,251,.30)">{SHIELD}</span>')
+
+
 def logo_image():
-    """PIL image of the logo (for st.logo / st.image / page_icon); None if Pillow is unavailable."""
+    """What st.logo() receives: an SVG string holding the shield emoji, or the PNG logo in 'mark' style."""
+    if _STYLE == "shield":
+        return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">'
+                f'<text x="24" y="26" font-size="38" text-anchor="middle" dominant-baseline="central">{SHIELD}</text></svg>')
     try:
         import base64
         import io
@@ -40,7 +62,9 @@ def logo_image():
 
 
 def page_icon():
-    """Browser-tab icon: the PPEDI logo as a PIL image (Pillow always ships with Streamlit)."""
+    """Browser-tab icon: the shield emoji, or the PNG logo in 'mark' style."""
+    if _STYLE == "shield":
+        return SHIELD
     try:
         import base64
         import io
@@ -49,7 +73,7 @@ def page_icon():
 
         return Image.open(io.BytesIO(base64.b64decode(_LOGO_PNG_B64)))
     except Exception:
-        return None  # Streamlit default icon; never an emoji
+        return None
 
 
 CSS = """
@@ -125,7 +149,7 @@ def header_body(*, store: str, presidio: bool, llm: str, role: str, version: str
         f'<span class="chip ok">LLM: {llm}</span>',
         f'<span class="chip">Role: {role}</span>'] + ([f'<span class="chip">v{version}</span>'] if version else []))
     return flat(f"""
-<div class="hdr"><div class="brand">{logo_img(58)}<div>
+<div class="hdr"><div class="brand">{logo_html(58)}<div>
 <h1>Privacy-Preserving Enterprise<br>Document Intelligence</h1>
 <div class="sub">Ask your documents anything. The AI only ever sees sanitized text.</div></div></div>
 <div><div class="chips">{feats}</div><div class="chips">{status}</div></div></div>""")
@@ -162,7 +186,7 @@ def inject_css(st, panel_side: str = "right") -> None:
 
 def panel_brand(st) -> None:
     st.markdown(flat(
-        f'<div class="panel-brand">{logo_img(38)}<div><b>PPEDI</b><span>Private document intelligence</span></div></div>'),
+        f'<div class="panel-brand">{logo_html(38)}<div><b>PPEDI</b><span>Private document intelligence</span></div></div>'),
         unsafe_allow_html=True)
 
 
@@ -179,7 +203,7 @@ def header(st, *, store: str, presidio: bool, llm: str, role: str, version: str 
 
 def empty_state(st) -> None:
     st.markdown(flat(
-        f'''<div class="empty-state">{logo_img(64)}
+        f'''<div class="empty-state">{logo_html(64)}
 <h3>Ask a question from the left panel</h3>
 <p>Pick a role, optionally narrow the search to one document, then press <b>Ask privately</b>.
 Try the same question as <b>Admin</b> and <b>Sales_Ops</b> to see role-checked re-hydration.</p></div>'''),
