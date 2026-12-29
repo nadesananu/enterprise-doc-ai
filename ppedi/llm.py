@@ -18,7 +18,9 @@ Rules:
 5. Tables arrive one cell per line: a person's values are the lines directly after their name until the next
    person. Only pair a value with a person when they are in the same row/block; if the layout is ambiguous, say so
    instead of guessing.
-6. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
+6. If the exact answer is missing but the CONTEXT has a closely related fact (for example a notice contact when
+   asked for a billing contact), you may mention it, clearly labelled as related and not as the answer.
+7. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
    information (the context may be incomplete)". Do NOT claim the document itself lacks it."""
 
 

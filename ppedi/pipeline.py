@@ -1,6 +1,7 @@
 """The 8-step runtime pipeline (Flow B) + ingestion (Flow A) wrapped in one Session object."""
 from __future__ import annotations
 
+import math
 import re
 import time
 import uuid
@@ -14,8 +15,15 @@ from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, validate_role
 from .guardrails import RateLimiter, denied_categories, detect_injection
 from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt, verify_contact_answer
 from .privacy import Sanitizer, Vault, hard_redaction_spans
-from .retrieval import ProximityReranker, Reranker, Retriever
+from .retrieval import ProximityReranker, Reranker, Retriever, content_terms, tokenize
 from .store import ChunkRecord, Registry, make_store, stamp_flags
+
+
+REDACTION_LABELS = {"VOICE_RECORD": "a voice call record", "CDR": "call-detail-record rows", "EMAIL_HEADER": "an e-mail header",
+                    "BANK": "a bank/card number", "SSN": "an SSN", "NRIC": "an NRIC", "DOB": "a date of birth",
+                    "MRN": "a medical record number"}
+NOT_FOUND = re.compile(r"does not contain|cannot find|can't find|no information|unable to find|"
+                       r"not (?:mentioned|stated|specified|provided|available)", re.I)
 
 
 @dataclass
@@ -37,6 +45,7 @@ class Answer:
     query_variants: list = field(default_factory=list)
     verification: str = "n/a"                         # n/a | verified | corrected | unverified
     warnings: list = field(default_factory=list)
+    notes: list = field(default_factory=list)          # neutral information for the user
 
     def show(self) -> str:
         head = f"[{self.role}] {self.question}\n"
@@ -188,6 +197,10 @@ class Session:
         elif status == "unverified":
             ans.warnings.append("Could not verify that this value belongs to the person asked about - check the source chunk.")
 
+        note = self._redaction_note(question, res.chunks, ans.sanitized_answer)
+        if note:
+            ans.notes.append(note)
+
         # 7. role-checked local re-hydration -------------------------------------------------------
         allowed = ROLE_REHYDRATE[role]
         ans.rehydrated_types = sorted(allowed)
@@ -205,6 +218,28 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    @staticmethod
+    def _redaction_note(question: str, chunks, answer: str):
+        """If the answer is 'not found' but the best evidence sits inside hard-redacted content, say so
+        (type and chunk only - never the content). Runs locally on the raw text."""
+        if not NOT_FOUND.search(answer):
+            return None
+        terms = set(content_terms(question))
+        if not terms:
+            return None
+        need = max(1, math.ceil(len(terms) / 2))
+        hits: dict[str, set] = {}
+        for c in chunks:
+            for a, b, label in c.record.hard_spans:
+                if len(terms & set(tokenize(c.record.text[a:b]))) >= need:
+                    hits.setdefault(label, set()).add(c.record.chunk_id)
+        if not hits:
+            return None
+        where = "; ".join(f"{REDACTION_LABELS.get(l, l.lower())} in {', '.join(sorted(ids))}" for l, ids in hits.items())
+        return ("The closest match for this question is inside content that is hard-redacted for privacy "
+                f"({where}). Hard-redacted content is never sent to the AI or restored in answers, "
+                "so it cannot be used here.")
 
     def _block(self, ans: Answer, reason: str, event: str, detail: dict, t0: float) -> Answer:
         ans.blocked, ans.block_reason = True, reason
