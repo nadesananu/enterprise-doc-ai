@@ -9,11 +9,10 @@ import streamlit as st
 
 from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
 from ppedi.evaluation import run_eval, summarize
-from ppedi.ui import cite_chips, empty_state, header, inject_css, panel_brand, role_badge
+from ppedi.ui import cite_chips, empty_state, header, inject_css, page_icon, panel_brand, role_badge
 
-_ICON = "assets/logo_mark.png"
 st.set_page_config(page_title="PPEDI - Private Document Intelligence",
-                   page_icon=_ICON if os.path.exists(_ICON) else "🛡️",
+                   page_icon=page_icon(),
                    layout="wide", initial_sidebar_state="expanded")
 inject_css(st)
 
