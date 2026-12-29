@@ -7,10 +7,19 @@ import tempfile
 import pandas as pd
 import streamlit as st
 
-from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
-from ppedi.config import ROLE_VIEW_REDACTED
-from ppedi.evaluation import run_eval, summarize
-from ppedi.ui import cite_chips, empty_state, header, inject_css, logo_image, page_icon, panel_brand, role_badge
+APP_NEEDS_PPEDI = "1.9.0"   # version of the ppedi/ package this app.py was written for
+
+try:
+    from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
+    from ppedi.config import ROLE_VIEW_REDACTED
+    from ppedi.evaluation import run_eval, summarize
+    from ppedi.ui import cite_chips, empty_state, header, inject_css, logo_image, page_icon, panel_brand, role_badge
+except ImportError as _exc:  # a file in ppedi/ is older than app.py: say so plainly instead of a redacted traceback
+    st.error("**Some files in your GitHub repo are out of date.** `app.py` is newer than the `ppedi/` folder. "
+             "Replace the **whole `ppedi/` folder** (all `.py` files inside it) with the one from the latest zip, "
+             "commit, then **Reboot app**.")
+    st.code(f"{type(_exc).__name__}: {_exc}")
+    st.stop()
 
 # Where the control panel (question, role, scope, settings) lives: "right" (default) or "left".
 # Override without editing code:  PPEDI_PANEL_SIDE=left  (env var or Streamlit secret).
@@ -36,6 +45,10 @@ try:  # official Streamlit logo slot (top-left, above the sidebar); needs Stream
         st.logo(_logo, size="large", icon_image=_logo)
 except Exception:
     pass
+
+if __version__ != APP_NEEDS_PPEDI:
+    st.warning(f"Version mismatch: app.py expects ppedi {APP_NEEDS_PPEDI} but the repo has {__version__}. "
+               "Re-upload the whole `ppedi/` folder from the latest zip.")
 
 # Fail with a readable message (instead of a traceback) if the deployment is missing packages.
 _REQUIRED = {"pypdf": "pypdf>=4.0", "cryptography": "cryptography>=42.0", "pandas": "pandas"}
