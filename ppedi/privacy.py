@@ -129,7 +129,11 @@ class Vault:
     the lookup index uses HMAC-SHA256 so no plaintext PII sits in dictionary keys."""
 
     def __init__(self) -> None:
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        try:
+            from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+        except ImportError as exc:
+            raise ImportError("The 'cryptography' package is required for the encrypted vault. "
+                              "Add 'cryptography>=42' to requirements.txt and reboot the app.") from exc
 
         self._aes = AESGCM(AESGCM.generate_key(bit_length=256))
         self._hkey = os.urandom(32)

@@ -29,6 +29,7 @@ class ChunkRecord:
     text: str
     flags: dict
     hard_spans: list = field(default_factory=list)  # (start, end, label) relative to `text`
+    hard_full: list = field(default_factory=list)   # (label, FULL raw block) for blocks overlapping this chunk (local only)
     tokens: list = field(default_factory=list, repr=False)
 
     @property

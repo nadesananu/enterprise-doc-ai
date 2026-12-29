@@ -27,6 +27,9 @@ ROLE_REHYDRATE = {
     "Regular_Staff": set(),
 }
 
+# Roles allowed to open hard-redacted blocks ON SCREEN (never sent to the LLM, every view is audit-logged).
+ROLE_VIEW_REDACTED = {"Admin"}
+
 CHUNK_SIZE = 1100
 CHUNK_OVERLAP = 200
 MAX_UPLOAD_BYTES = 5 * 1024 * 1024

@@ -11,7 +11,7 @@ from typing import Iterable, Optional, Union
 
 from .audit import AuditLog, sha256_hex
 from .chunking import chunk_document, clean_pages, extract_pages, normalize_text
-from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, validate_role
+from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, ROLE_VIEW_REDACTED, validate_role
 from .guardrails import RateLimiter, denied_categories, detect_injection
 from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt, verify_contact_answer
 from .privacy import Sanitizer, Vault, hard_redaction_spans
@@ -46,6 +46,7 @@ class Answer:
     verification: str = "n/a"                         # n/a | verified | corrected | unverified
     warnings: list = field(default_factory=list)
     notes: list = field(default_factory=list)          # neutral information for the user
+    redacted_available: list = field(default_factory=list)  # [{chunk_id, labels, matches_question}] (UI shows only to permitted roles)
 
     def show(self) -> str:
         head = f"[{self.role}] {self.question}\n"
@@ -85,9 +86,10 @@ class Session:
         for ch in chunk_document(text):
             rel = [(max(s, ch.start) - ch.start, min(e, ch.end) - ch.start, lbl)
                    for s, e, lbl in hard if s < ch.end and e > ch.start]
+            full = [(lbl, text[s:e]) for s, e, lbl in hard if s < ch.end and e > ch.start]
             recs.append(ChunkRecord(chunk_id=f"{doc_id}#chunk-{ch.index}", doc_id=doc_id, doc_title=doc_id,
                                     category=category, index=ch.index, heading=ch.heading, text=ch.text,
-                                    flags=dict(flags), hard_spans=rel))
+                                    flags=dict(flags), hard_spans=rel, hard_full=full))
         self.store.add_document(doc_id, doc_id, category, recs, is_sample=is_sample)
         self.registry.add(doc_id, doc_id, category, len(recs), is_sample)
         self.audit.append("Document uploaded", actor_role,
@@ -197,8 +199,11 @@ class Session:
         elif status == "unverified":
             ans.warnings.append("Could not verify that this value belongs to the person asked about - check the source chunk.")
 
+        ans.redacted_available = self._redacted_available(question, res.chunks)
         note = self._redaction_note(question, res.chunks, ans.sanitized_answer)
         if note:
+            if role in ROLE_VIEW_REDACTED:
+                note += " As " + role + " you can open it on screen under 'View redacted source' (never sent to the AI; the view is audit-logged)."
             ans.notes.append(note)
 
         # 7. role-checked local re-hydration -------------------------------------------------------
@@ -218,6 +223,36 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    @staticmethod
+    def _redacted_available(question: str, chunks) -> list:
+        terms = set(content_terms(question))
+        need = max(1, math.ceil(len(terms) / 2)) if terms else 1
+        out = []
+        for c in chunks:
+            if not c.record.hard_spans:
+                continue
+            labels = sorted({lbl for _, _, lbl in c.record.hard_spans})
+            match = bool(terms) and any(len(terms & set(tokenize(c.record.text[a:b]))) >= need
+                                        for a, b, _ in c.record.hard_spans)
+            out.append({"chunk_id": c.record.chunk_id, "labels": labels, "matches_question": match})
+        return sorted(out, key=lambda r: not r["matches_question"])
+
+    def can_view_redacted(self, role: str) -> bool:
+        return role in ROLE_VIEW_REDACTED
+
+    def view_redacted(self, chunk_id: str, role: str) -> list[dict]:
+        """Return the RAW hard-redacted blocks of one chunk for on-screen display to permitted roles only.
+        Never passes through the LLM. The audit log records who viewed what (labels only, no content)."""
+        validate_role(role)
+        rec = self.store.records.get(chunk_id)
+        if role not in ROLE_VIEW_REDACTED or rec is None or not rec.allowed(role):
+            self.audit.append("RBAC block", role, {"action": "view_redacted", "chunk_id": chunk_id, "sent_to_llm": False})
+            raise PermissionError(f"Access denied for role {role}: viewing redacted source is not permitted")
+        blocks = [{"label": lbl, "text": txt} for lbl, txt in rec.hard_full]
+        self.audit.append("Redacted source viewed", role, {
+            "chunk_id": chunk_id, "labels": sorted({b["label"] for b in blocks}), "blocks": len(blocks), "sent_to_llm": False})
+        return blocks
 
     @staticmethod
     def _redaction_note(question: str, chunks, answer: str):
