@@ -39,6 +39,9 @@ streamlit run app.py
 | `notebooks/` | 00 setup, 01 ingestion, 02 retrieval, 03 privacy, 04 end-to-end, 05 benchmark |
 | `data/samples/` | Verizon dummy contract (PDF) + fictional HR, sales and handbook files |
 
+## Layout
+The control panel (question, role, scope, settings, upload) sits on the **right** by default. Set `PPEDI_PANEL_SIDE=left` (environment variable, or a line `PPEDI_PANEL_SIDE = "left"` in Streamlit Secrets) to move it back to the left sidebar.
+
 ## Roles
 | Role | Can search | Sees real values for |
 |---|---|---|
@@ -54,7 +57,7 @@ Edit `ppedi/config.py` to change any of this.
 * **Document filter.** `ask(..., doc_ids=[...])` restricts search to chosen documents; the Streamlit app exposes it. Searching everything is what pulled unrelated contracts into the original answers.
 * **Cloud rerankers see sanitized text only.** Reranking happens before redaction in the flow diagram, so for `cohere` the pipeline sanitizes candidates and the query first. Local rerankers use raw text.
 * **Vault encryption.** Python's `Fernet` is AES-128-CBC + HMAC, not AES-256. This project uses `AESGCM` with a 256-bit key; use that wording in slides.
-* **Hard-redacted content is never restored for any role.** A question about the *rows* of a CDR table gets `[REDACTED_CDR]`; definitions in normal prose are answerable.
+* **Hard-redacted content is never restored in answers and never sent to the LLM.** A question about the *rows* of a CDR table gets `[REDACTED_CDR]`; definitions in normal prose are answerable. Roles in `ROLE_VIEW_REDACTED` (default: Admin) can open the raw block **on screen** via *View redacted source*; each view is written to the audit log (role, chunk, type - no content).
 * **Detection is not perfect.** Regex + a harvested-name gazetteer + optional Presidio/spaCy-small. Unusual name formats, bare org names (e.g. "Verizon" without Pte. Ltd.) and free-text identifiers can slip through. Treat this as a strong prototype, not a compliance certification.
 * **Audit log** stores hashes and counts only: no raw question text, no PII.
 * **Groq model IDs** change; confirm `openai/gpt-oss-20b`, `openai/gpt-oss-120b` (and any Qwen ID you add) at console.groq.com/docs/models.
