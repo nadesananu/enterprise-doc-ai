@@ -7,7 +7,7 @@ from __future__ import annotations
 
 def flat(html: str) -> str:
     """Remove newlines/indentation so markdown never sees an indented line or a blank line."""
-    return "".join(line.strip() for line in html.splitlines())
+    return " ".join(line.strip() for line in html.splitlines() if line.strip())
 
 
 # The logo is embedded here, so the app needs no extra files (no assets/ folder) to show it.
@@ -119,6 +119,11 @@ button[data-baseweb="tab"]{ font-weight:600; }
 [data-testid="stMetric"]{ background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:.7rem .9rem; }
 [data-testid="stMetricLabel"]{ color:var(--muted); }
 [data-testid="stVerticalBlockBorderWrapper"]{ border-radius:16px; }
+[data-testid="stTextArea"] textarea{ background:#fff !important; border:1px solid #cfd3e2 !important; border-radius:14px !important;
+  color:var(--text) !important; font-size:1rem; }
+[data-testid="stTextArea"] textarea:focus{ border-color:var(--accent) !important; box-shadow:0 0 0 1px var(--accent) !important; }
+[data-testid="stBaseButton-secondary"]{ border-radius:999px; border:1px solid var(--line); background:#fff; font-size:.8rem; }
+[data-testid="stBaseButton-secondary"]:hover{ border-color:var(--accent); color:var(--accent); }
 </style>
 """
 
@@ -201,11 +206,12 @@ def header(st, *, store: str, presidio: bool, llm: str, role: str, version: str 
         st.markdown(flat(f"<style>{HEADER_CSS}</style>") + header_body(**kw), unsafe_allow_html=True)
 
 
-def empty_state(st) -> None:
+def empty_state(st, panel_side: str = "right") -> None:
     st.markdown(flat(
         f'''<div class="empty-state">{logo_html(64)}
-<h3>Ask a question from the left panel</h3>
-<p>Pick a role, optionally narrow the search to one document, then press <b>Ask privately</b>.
+<h3>Your answer will appear here</h3>
+<p>Type a question in the box above, choose who is asking (and optionally one document) in the control panel on the {panel_side},
+then press <b>Ask privately</b>.
 Try the same question as <b>Admin</b> and <b>Sales_Ops</b> to see role-checked re-hydration.</p></div>'''),
         unsafe_allow_html=True)
 
