@@ -7,13 +7,14 @@ import tempfile
 import pandas as pd
 import streamlit as st
 
-APP_NEEDS_PPEDI = "1.9.0"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.10.0"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
     from ppedi.config import ROLE_VIEW_REDACTED
     from ppedi.evaluation import run_eval, summarize
-    from ppedi.ui import cite_chips, empty_state, header, inject_css, logo_image, page_icon, panel_brand, role_badge
+    from ppedi.ui import (cite_chips, empty_state, header, inject_css, logo_image, page_icon, panel_brand, role_badge,
+                      set_logo_style)
 except ImportError as _exc:  # a file in ppedi/ is older than app.py: say so plainly instead of a redacted traceback
     st.error("**Some files in your GitHub repo are out of date.** `app.py` is newer than the `ppedi/` folder. "
              "Replace the **whole `ppedi/` folder** (all `.py` files inside it) with the one from the latest zip, "
@@ -34,6 +35,7 @@ def _setting(name: str, default: str) -> str:
 
 PANEL_SIDE = _setting("PPEDI_PANEL_SIDE", "right").lower()
 PANEL_SIDE = PANEL_SIDE if PANEL_SIDE in ("left", "right") else "right"
+set_logo_style(_setting("PPEDI_LOGO", "shield").lower())   # "shield" (emoji logo, default) or "mark"
 
 st.set_page_config(page_title="PPEDI - Private Document Intelligence",
                    page_icon=page_icon(),
