@@ -127,6 +127,8 @@ with tab_ans:
                 st.caption("✓ Verified: the value sits in the same row/block as the person asked about.")
             for w in a.warnings:
                 st.warning(w)
+            for n in a.notes:
+                st.info(n)
             st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
                         unsafe_allow_html=True)
         c1, c2, c3, c4 = st.columns(4)
