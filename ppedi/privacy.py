@@ -155,7 +155,8 @@ class Vault:
         if typ == "ORG":
             return re.sub(r"[^a-z0-9]", "", s.lower())
         if typ == "PERSON":
-            return " ".join(re.findall(r"[a-z0-9'\-]+", s.lower()))
+            s = re.sub(r"['\u2019]s\b", "", s.lower())  # "Koh's" -> "koh"
+            return " ".join(re.findall(r"[a-z0-9'\-]+", s))
         return s.strip().lower()
 
     def _person_tokens(self, ph: str) -> list[str]:
@@ -269,17 +270,26 @@ class Sanitizer:
 
     @staticmethod
     def _load_presidio(strict: bool = False):
+        """Load Presidio only if the spaCy model is ALREADY installed.
+
+        Presidio would otherwise try `pip install en_core_web_sm` at runtime, which fails on
+        Streamlit Cloud (read-only venv) and can even call sys.exit(). Never let that happen.
+        """
         try:
+            import spacy.util
+
+            if not spacy.util.is_package("en_core_web_sm"):
+                raise RuntimeError("spaCy model en_core_web_sm is not installed (add its wheel to requirements.txt)")
             from presidio_analyzer import AnalyzerEngine
             from presidio_analyzer.nlp_engine import NlpEngineProvider
 
             conf = {"nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": "en_core_web_sm"}]}
             nlp = NlpEngineProvider(nlp_configuration=conf).create_engine()
             return AnalyzerEngine(nlp_engine=nlp, supported_languages=["en"])
-        except Exception as exc:  # missing package / spaCy model
-            if strict:
+        except BaseException as exc:  # includes SystemExit raised by failed model downloads
+            if isinstance(exc, KeyboardInterrupt) or strict:
                 raise
-            print(f"[ppedi] Presidio unavailable ({type(exc).__name__}); using regex + gazetteer only.")
+            print(f"[ppedi] Presidio unavailable ({type(exc).__name__}: {exc}); using regex + gazetteer only.")
             return None
 
     def learn(self, text: str) -> None:
@@ -319,6 +329,12 @@ class Sanitizer:
             out.append((m.start(), m.end(), typ))
         return out
 
+    @staticmethod
+    def _trim(text: str, s: int, e: int, typ: str = "PERSON"):
+        """NER often returns "Daniel Koh's" - drop the possessive / trailing punctuation so it maps to the same pseudonym."""
+        m = re.search(r"(?:['\u2019]s)?[\s.,;:!?)]*$", text[s:e])
+        return s, (s + m.start()) if m else e, typ
+
     def detect(self, text: str, vault: Vault) -> list[tuple[int, int, str]]:
         spans: list[tuple[int, int, str]] = []
         for typ, rx, grp in ENTITY_PATTERNS:
@@ -331,6 +347,8 @@ class Sanitizer:
                 spans.append((s, e, typ))
         spans += self._person_spans_presidio(text)
         spans += self._known_person_spans(text, vault)
+        spans = [self._trim(text, *sp) if sp[2] == "PERSON" else sp for sp in spans]
+        spans = [sp for sp in spans if sp[1] > sp[0]]
         spans.sort(key=lambda x: (x[0], -(x[1] - x[0]), _PRIORITY[x[2]]))
         kept: list[tuple[int, int, str]] = []
         for sp in spans:

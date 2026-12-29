@@ -36,7 +36,41 @@ class MockLLM(BaseLLM):
     """Offline extractive 'LLM' for testing the pipeline without any API key."""
     name = "mock-extractive"
 
+    WANT = (("EMAIL", re.compile(r"e-?mail", re.I), "email address"),
+            ("PHONE", re.compile(r"phone|mobile|contact number|telephone|call (?:him|her)", re.I), "phone number"))
+
+    def _direct_answer(self, question, context):
+        """'What is <person>'s email/phone?' -> read the placeholder that sits next to the person's placeholder."""
+        people = re.findall(r"\[PERSON_\d+\]", question)
+        wanted = next(((t, label) for t, rx, label in self.WANT if rx.search(question)), None)
+        if not people or not wanted:
+            return None
+        typ, label = wanted
+        found = []
+        for cid, text in (context or []):
+            lines = [ln.strip() for ln in text.splitlines()]
+            for i, ln in enumerate(lines):
+                if not any(p in ln for p in people):
+                    continue
+                window = [ln] + lines[i + 1: i + 6]
+                for w in window[1:]:  # stop at the next, different person (next table row)
+                    other = set(re.findall(r"\[PERSON_\d+\]", w)) - set(people)
+                    if other:
+                        window = window[: window.index(w)]
+                        break
+                for ph in re.findall(rf"\[{typ}_\d+\]", " ".join(window)):
+                    if (ph, cid) not in found:
+                        found.append((ph, cid))
+                        break
+        if not found:
+            return None
+        who = " / ".join(dict.fromkeys(people))
+        return " ".join(f"The {label} for {who} is {ph} [{cid}]." for ph, cid in found[:2])
+
     def invoke(self, system, user, question="", context=None, **meta):
+        direct = self._direct_answer(question, context)
+        if direct:
+            return direct
         q_terms = set(content_terms(re.sub(r"\[[A-Z_]+\d*\]", " ", question)))
         q_ph = set(re.findall(r"\[[A-Z]+_\d+\]", question))
         best = []

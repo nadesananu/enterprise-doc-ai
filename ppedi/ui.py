@@ -88,14 +88,14 @@ HEADER_CSS = """
 """
 
 
-def header_body(*, store: str, presidio: bool, llm: str, role: str) -> str:
+def header_body(*, store: str, presidio: bool, llm: str, role: str, version: str = "") -> str:
     feats = "".join(f'<span class="chip">{t}</span>' for t in
                     ("RBAC", "AES-256 vault", "PDPA redaction", "Hash-chained audit"))
     status = "".join([
         f'<span class="chip ok">Vector store: {store}</span>',
         f'<span class="chip {"ok" if presidio else "warn"}">PII NER: {"Presidio" if presidio else "regex fallback"}</span>',
         f'<span class="chip ok">LLM: {llm}</span>',
-        f'<span class="chip">Role: {role}</span>'])
+        f'<span class="chip">Role: {role}</span>'] + ([f'<span class="chip">v{version}</span>'] if version else []))
     return flat(f"""
 <div class="hdr"><div class="brand">{logo_svg(58)}<div>
 <h1>Privacy-Preserving Enterprise<br>Document Intelligence</h1>
@@ -119,9 +119,9 @@ def panel_brand(st) -> None:
         unsafe_allow_html=True)
 
 
-def header(st, *, store: str, presidio: bool, llm: str, role: str, height: int = 170) -> None:
+def header(st, *, store: str, presidio: bool, llm: str, role: str, version: str = "", height: int = 170) -> None:
     """Preferred: isolated iframe. Fallback: single-line inline HTML (never indented, so never shown as code)."""
-    kw = dict(store=store, presidio=presidio, llm=llm, role=role)
+    kw = dict(store=store, presidio=presidio, llm=llm, role=role, version=version)
     try:
         import streamlit.components.v1 as components
 
