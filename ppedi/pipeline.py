@@ -12,7 +12,7 @@ from .audit import AuditLog, sha256_hex
 from .chunking import chunk_document, clean_pages, extract_pages, normalize_text
 from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, validate_role
 from .guardrails import RateLimiter, denied_categories, detect_injection
-from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt
+from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt, verify_contact_answer
 from .privacy import Sanitizer, Vault, hard_redaction_spans
 from .retrieval import ProximityReranker, Reranker, Retriever
 from .store import ChunkRecord, Registry, make_store, stamp_flags
@@ -35,6 +35,8 @@ class Answer:
     model: str = ""
     timings: dict = field(default_factory=dict)
     query_variants: list = field(default_factory=list)
+    verification: str = "n/a"                         # n/a | verified | corrected | unverified
+    warnings: list = field(default_factory=list)
 
     def show(self) -> str:
         head = f"[{self.role}] {self.question}\n"
@@ -175,6 +177,16 @@ class Session:
         ans.timings["llm_s"] = time.perf_counter() - t3
         last = getattr(self.llm, "last_model", None)
         ans.model = f"groq:{last}" if last else self.llm.name
+
+        # 6b. grounding check: is the returned e-mail/phone really next to the person asked about?
+        status, repl = verify_contact_answer(qs.text, ctx_pairs, ans.sanitized_answer)
+        ans.verification = status
+        if status == "corrected":
+            ans.warnings.append("The model paired the wrong value with this person; the answer was replaced with the "
+                                "value found in the same row/block of the source.")
+            ans.sanitized_answer = repl
+        elif status == "unverified":
+            ans.warnings.append("Could not verify that this value belongs to the person asked about - check the source chunk.")
 
         # 7. role-checked local re-hydration -------------------------------------------------------
         allowed = ROLE_REHYDRATE[role]

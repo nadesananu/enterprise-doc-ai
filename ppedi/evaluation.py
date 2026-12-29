@@ -41,6 +41,12 @@ DEFAULT_CASES = [
     EvalCase("koh-email-salesops", "What is Daniel Koh's email address?", "Sales_Ops", [CONTRACT],
              expect_retrieved=["daniel.koh@meridian-logistics.example.com"],
              forbid_answer=["daniel.koh@meridian-logistics.example.com", "Daniel Koh"]),
+    EvalCase("huimin-email", "What is Hui Min Chen's email address?", "Admin", [CONTRACT],
+             expect_retrieved=["huimin.chen@meridian-logistics.example.com"],
+             expect_answer=["huimin.chen@meridian-logistics.example.com"],
+             forbid_answer=["gregory.whitfield"]),
+    EvalCase("huimin-email-short", "Hui Min email", "Admin", [CONTRACT],
+             expect_answer=["huimin.chen@meridian-logistics.example.com"], forbid_answer=["gregory.whitfield"]),
     # --- other contract facts
     EvalCase("breach-hours", "Within how many hours must Verizon notify a data breach?", "Admin", [CONTRACT],
              expect_retrieved=["within 24 hours"], expect_answer=["24 hours"]),

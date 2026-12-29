@@ -15,7 +15,10 @@ Rules:
    verbatim; never guess or invent the real value behind them.
 3. Tokens like [REDACTED_CDR] mean the content was removed for privacy; say so if relevant.
 4. Cite every claim with the chunk id in square brackets, e.g. [Doc_Title#chunk-3].
-5. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
+5. Tables arrive one cell per line: a person's values are the lines directly after their name until the next
+   person. Only pair a value with a person when they are in the same row/block; if the layout is ambiguous, say so
+   instead of guessing.
+6. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
    information (the context may be incomplete)". Do NOT claim the document itself lacks it."""
 
 
@@ -23,6 +26,57 @@ def build_user_prompt(question: str, items: list[tuple[str, str, str]]) -> str:
     """items = (chunk_id, heading, sanitized_text)"""
     ctx = "\n\n".join(f"[{cid}] ({head or 'no heading'})\n{txt}" for cid, head, txt in items)
     return f"CONTEXT:\n{ctx}\n\nQUESTION: {question}\n\nANSWER (with [chunk-id] citations):"
+
+
+WANT = (("EMAIL", re.compile(r"e-?mail", re.I), "email address"),
+        ("PHONE", re.compile(r"phone|mobile|contact number|telephone|call (?:him|her)", re.I), "phone number"))
+
+
+def contact_intent(question: str):
+    return next(((t, label) for t, rx, label in WANT if rx.search(question)), None)
+
+
+def adjacent_values(question: str, context, typ: str) -> list[tuple[str, str]]:
+    """(placeholder, chunk_id) pairs of type `typ` that sit in the same row/block as the person asked about."""
+    people = re.findall(r"\[PERSON_\d+\]", question)
+    found: list[tuple[str, str]] = []
+    for cid, text in (context or []):
+        lines = [ln.strip() for ln in text.splitlines()]
+        for i, ln in enumerate(lines):
+            if not any(p in ln for p in people):
+                continue
+            window = [ln]
+            for w in lines[i + 1: i + 6]:  # stop at the next, different person (next table row / block)
+                if set(re.findall(r"\[PERSON_\d+\]", w)) - set(people):
+                    break
+                window.append(w)
+            for ph in re.findall(rf"\[{typ}_\d+\]", " ".join(window)):
+                if (ph, cid) not in found:
+                    found.append((ph, cid))
+                    break
+    return found
+
+
+def direct_sentence(question: str, found: list[tuple[str, str]], label: str) -> str:
+    who = " / ".join(dict.fromkeys(re.findall(r"\[PERSON_\d+\]", question)))
+    return " ".join(f"The {label} for {who} is {ph} [{cid}]." for ph, cid in found[:2])
+
+
+def verify_contact_answer(question: str, context, answer: str):
+    """Guard against LLM mis-pairing (e.g. giving another person's e-mail).
+    Returns (status, replacement_or_None); status in n/a | verified | corrected | unverified."""
+    intent = contact_intent(question)
+    if not intent or not re.search(r"\[PERSON_\d+\]", question):
+        return "n/a", None
+    typ, label = intent
+    found = adjacent_values(question, context, typ)
+    given = set(re.findall(rf"\[{typ}_\d+\]", answer))
+    if not found:
+        return ("unverified", None) if given else ("n/a", None)
+    allowed = {ph for ph, _ in found}
+    if given and given <= allowed:
+        return "verified", None
+    return "corrected", direct_sentence(question, found, label)
 
 
 class BaseLLM:
@@ -36,41 +90,12 @@ class MockLLM(BaseLLM):
     """Offline extractive 'LLM' for testing the pipeline without any API key."""
     name = "mock-extractive"
 
-    WANT = (("EMAIL", re.compile(r"e-?mail", re.I), "email address"),
-            ("PHONE", re.compile(r"phone|mobile|contact number|telephone|call (?:him|her)", re.I), "phone number"))
-
-    def _direct_answer(self, question, context):
-        """'What is <person>'s email/phone?' -> read the placeholder that sits next to the person's placeholder."""
-        people = re.findall(r"\[PERSON_\d+\]", question)
-        wanted = next(((t, label) for t, rx, label in self.WANT if rx.search(question)), None)
-        if not people or not wanted:
-            return None
-        typ, label = wanted
-        found = []
-        for cid, text in (context or []):
-            lines = [ln.strip() for ln in text.splitlines()]
-            for i, ln in enumerate(lines):
-                if not any(p in ln for p in people):
-                    continue
-                window = [ln] + lines[i + 1: i + 6]
-                for w in window[1:]:  # stop at the next, different person (next table row)
-                    other = set(re.findall(r"\[PERSON_\d+\]", w)) - set(people)
-                    if other:
-                        window = window[: window.index(w)]
-                        break
-                for ph in re.findall(rf"\[{typ}_\d+\]", " ".join(window)):
-                    if (ph, cid) not in found:
-                        found.append((ph, cid))
-                        break
-        if not found:
-            return None
-        who = " / ".join(dict.fromkeys(people))
-        return " ".join(f"The {label} for {who} is {ph} [{cid}]." for ph, cid in found[:2])
-
     def invoke(self, system, user, question="", context=None, **meta):
-        direct = self._direct_answer(question, context)
-        if direct:
-            return direct
+        intent = contact_intent(question)
+        if intent and re.search(r"\[PERSON_\d+\]", question):
+            found = adjacent_values(question, context, intent[0])
+            if found:
+                return direct_sentence(question, found, intent[1])
         q_terms = set(content_terms(re.sub(r"\[[A-Z_]+\d*\]", " ", question)))
         q_ph = set(re.findall(r"\[[A-Z]+_\d+\]", question))
         best = []

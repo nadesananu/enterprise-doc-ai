@@ -63,12 +63,48 @@ def clean_pages(pages: list[str]) -> str:
     return normalize_text(text)
 
 
+_LABELS = ("By", "Name", "Title", "Position", "Role", "Email", "E-mail", "Phone", "Tel", "Date", "Signature")
+_LABEL_RE = re.compile(r"^\s*(" + "|".join(_LABELS) + r")\s*:", re.I)
+
+
+def fix_two_column_blocks(text: str, min_pairs: int = 3) -> str:
+    """PDF extraction interleaves two-column layouts (e.g. signature blocks) line by line:
+        Name: A / Name: B / Title: A / Title: B / Email: A / Email: B
+    A reader (or LLM) then pairs the wrong name with the wrong e-mail. Rebuild one block per column."""
+    lines, out, i = text.split("\n"), [], 0
+    while i < len(lines):
+        j, left, right = i, [], []
+        while j + 1 < len(lines):
+            m1, m2 = _LABEL_RE.match(lines[j]), _LABEL_RE.match(lines[j + 1])
+            if m1 and m2 and m1.group(1).lower() == m2.group(1).lower():
+                left.append(lines[j].strip())
+                right.append(lines[j + 1].strip())
+                j += 2
+            else:
+                break
+        if len(left) < min_pairs:
+            out.append(lines[i])
+            i += 1
+            continue
+        h1, h2 = "Signatory 1 (left column)", "Signatory 2 (right column)"
+        tail = out[-6:]
+        idx = [len(out) - len(tail) + k for k, ln in enumerate(tail) if ln.strip().lower().startswith("signed for")]
+        if len(idx) == 2:  # fold "Signed for <party A> ... Signed for <party B>" into the block headers
+            h1 = " ".join(x.strip() for x in out[idx[0]:idx[1]]).replace("Signed for", "Signatory for", 1)
+            h2 = " ".join(x.strip() for x in out[idx[1]:]).replace("Signed for", "Signatory for", 1)
+            del out[idx[0]:]
+        out += [h1 + ":"] + left + [h2 + ":"] + right
+        i = j
+    return "\n".join(out)
+
+
 def normalize_text(text: str) -> str:
     text = text.replace("\r\n", "\n").replace("\r", "\n").replace("\x00", "")
     # "daniel.koh\n@example.com" -> "daniel.koh@example.com" (PDF line-wrap inside an email)
     text = re.sub(r"([A-Za-z0-9._%+-])[ \t]*\n[ \t]*(@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)", r"\1\2", text)
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
+    text = fix_two_column_blocks(text)
     return text.strip()
 
 
