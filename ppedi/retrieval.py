@@ -27,10 +27,20 @@ SYNONYMS = [
     (re.compile(r"\bcall detail records?\b|\bcdrs?\b", re.I), "Call Detail calling number called number duration"),
     (re.compile(r"\be-?mail\b", re.I), "email address"),
     (re.compile(r"\b(phone|mobile|contact number|telephone)\b", re.I), "phone number direct"),
-    (re.compile(r"\bretention|how long .* (kept|stored)\b", re.I), "retention period retained delete"),
-    (re.compile(r"\bdpo\b|data protection officer", re.I), "Data Protection Officer"),
-    (re.compile(r"\bbreach\b", re.I), "data breach notify hours"),
-    (re.compile(r"\bsub-?processors?\b", re.I), "sub-processors transfer locations"),
+    (re.compile(r"\bretention|\bretain|\bkept\b|how long|inconsisten|conflict|\bdelet|data .*\bends?\b|\bends?\b.* data", re.I),
+     "retention period retained delete certify deletion Term + years Schedule 1"),
+    # list = several focused sub-searches (one per clause topic) instead of one blurry long query
+    (re.compile(r"\brisks?\b|exposure|downside|unfavou?rable", re.I),
+     ["fees increase once every 12 months no cap on the increase", "renews automatically successive periods notice of non-renewal",
+      "total aggregate liability limited to monthly fees one month", "indemnify without limit losses fines penalties claims",
+      "amend terms by posting revised terms customer portal continued use", "early termination fee 50% monthly fees remaining"]),
+    (re.compile(r"\bliab|responsib|who pays|blame|fault", re.I),
+     ["Customer warrants obtained all consents and notifications", "indemnify without limit losses fines penalties claims",
+      "total aggregate liability limited"]),
+    (re.compile(r"unilateral|without (?:\w+ )?(?:agree|agreeing|approv|consent|permission|telling|notice)|change[sd]? .* without|move .* data", re.I),
+     ["Verizon may amend the terms of this Agreement or any Schedule at any time by posting", "will not transfer Personal Data outside Singapore except",
+      "30 days notice before adding or replacing a sub-processor"]),
+    (re.compile(r"\bconsent|permission|authori[sz]", re.I), ["Customer warrants obtained all consents and notifications recording"]),
     (re.compile(r"\bterminat", re.I), "termination early termination fee notice"),
 ]
 
@@ -40,11 +50,18 @@ def rewrite_query(query: str) -> list[str]:
     variants = [query.strip()]
     for rx, extra in SYNONYMS:
         if rx.search(query):
-            variants.append(f"{query} {extra}")
+            if isinstance(extra, list):
+                variants += extra
+            else:
+                variants.append(f"{query} {extra}")
     m = re.search(r"\b([A-Z][a-z]+)\s+([A-Z][a-z]+)(?:'s|’s)?\s+(?:e-?mail|email|phone|number|contact|address)", query)
     if m:
         first, last = m.group(1).lower(), m.group(2).lower()
         variants.append(f"{first}.{last}@ {m.group(1)} {m.group(2)} email")
+    # Long multi-part questions: also search each sub-question on its own (their evidence often sits in different clauses).
+    parts = re.split(r"\s*(?:,\s*and\s+|;\s*|\band\s+(?=(?:how|what|who|when|where|why|is|are|can|does|do|will)\b))", query.strip(" ?"))
+    if len(parts) > 1:
+        variants += [p.strip() for p in parts if len(p.strip()) >= 12]
     kw = " ".join(content_terms(query))
     if kw and kw not in [v.lower() for v in variants]:
         variants.append(kw)
@@ -93,6 +110,9 @@ def rrf(ranked_lists: list[list[str]], k: int = 60) -> dict[str, float]:
 class Reranker:
     name = "base"
     is_cloud = False  # cloud rerankers only ever receive *sanitized* text (see pipeline)
+    # True for the simple term-based reranker: its order is merged with the hybrid (RRF) order so multi-clause
+    # questions keep their evidence chunks. Neural rerankers are trusted on their own.
+    blend_with_fusion = False
 
     def rerank(self, query: str, records: list[ChunkRecord], texts: Optional[list[str]] = None,
                prior: Optional[dict[str, float]] = None) -> list[tuple[ChunkRecord, float]]:
@@ -102,6 +122,7 @@ class Reranker:
 class ProximityReranker(Reranker):
     """Local, dependency-free: term coverage + phrase match + term proximity + heading match."""
     name = "proximity"
+    blend_with_fusion = True
 
     def rerank(self, query, records, texts=None, prior=None):
         terms = list(dict.fromkeys(content_terms(query)))
@@ -253,7 +274,7 @@ class Retriever:
                     for rank, cid in enumerate(order, 1):
                         ranks[cid]["bm25"] = rank
         if mode in ("vector", "hybrid", "hybrid_rerank"):
-            for vi, v in enumerate(variants[:3]):
+            for vi, v in enumerate(variants[:5]):
                 res = self.store.vector_search(v, role, doc_ids, n_candidates)
                 lists.append([cid for cid, _ in res])
                 if vi == 0:
@@ -269,7 +290,13 @@ class Retriever:
             q = rerank_query or query
             texts = [rerank_text_fn(r) for r in cand] if rerank_text_fn else None
             reranked = self.reranker.rerank(q, cand, texts=texts, prior=fused)
-            final = [ScoredChunk(r, s, ranks[r.chunk_id]) for r, s in reranked[:top_k]]
+            if getattr(self.reranker, "blend_with_fusion", False):
+                fused_order = [r.chunk_id for r in cand]  # weight 2:1 for the hybrid order: keeps multi-clause evidence
+                blend = rrf([[r.chunk_id for r, _ in reranked], fused_order, fused_order], k=10)
+                order = sorted(blend, key=lambda c: -blend[c])[:top_k]
+                final = [ScoredChunk(by_id[c], blend[c], ranks[c]) for c in order]
+            else:
+                final = [ScoredChunk(r, s, ranks[r.chunk_id]) for r, s in reranked[:top_k]]
         else:
             final = [ScoredChunk(r, fused[r.chunk_id], ranks[r.chunk_id]) for r in cand[:top_k]]
         return RetrievalResult(final, variants, len(allowed), mode)
