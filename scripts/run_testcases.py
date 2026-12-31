@@ -41,6 +41,20 @@ def judge(llm, template: str, case: dict, answer: str) -> dict:
         return {"score": None, "verdict": "UNPARSEABLE", "comment": raw[:120]}
 
 
+def _view_ok(s, a, c):
+    """For cases with view_contains: the role can open the hard-redacted block on screen and finds the value there."""
+    need = c.get("view_contains")
+    if not need:
+        return None
+    text = ""
+    for r in a.redacted_available:
+        try:
+            text += " ".join(b["text"] for b in s.view_redacted(r["chunk_id"], c["role"]))
+        except PermissionError:
+            pass
+    return all(x in text for x in need)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--provider", default="mock", choices=["mock", "groq", "ollama"])
@@ -70,7 +84,8 @@ def main() -> int:
             judge_llm = None
     rows = []
     for c in data["cases"]:
-        a = s.ask(c["question"], c["role"], doc_ids=[data["document"]], top_k=args.top_k)
+        doc = c["doc"] if "doc" in c else data.get("document")
+        a = s.ask(c["question"], c["role"], doc_ids=[doc] if doc else None, top_k=c.get("top_k", args.top_k))
         raw = norm(" ".join(s.store.records[r["chunk_id"]].text for r in a.retrieved))
         final = norm(a.final_answer)
         final_nc = final.replace(",", "")
@@ -85,6 +100,7 @@ def main() -> int:
             "must_contain_ok": (all(norm(m).replace(",", "") in final_nc for m in c["must_contain"])
                                 if c["must_contain"] and args.provider != "mock" else None),
             "must_not_ok": not any(norm(m) in final for m in c["must_not"]) if c["must_not"] else None,
+            "view_ok": _view_ok(s, a, c),
             "pii_leak": len(s.vault.leaks_in(a.sent_to_llm)) if a.sent_to_llm else 0,
             "judge_score": None, "judge_verdict": None,
         }
@@ -104,11 +120,11 @@ def main() -> int:
     def mark(v):
         return "-" if v is None else ("ok" if v is True else ("FAIL" if v is False else str(v)))
 
-    print(f"{'id':4} {'role':18} {'block':6} {'retrieve':9} {'note':5} {'contain':8} {'not':5} {'leak':4} judge")
+    print(f"{'id':4} {'role':20} {'block':6} {'retrieve':9} {'note':5} {'contain':8} {'not':5} {'view':5} {'leak':4} judge")
     for r in rows:
-        print(f"{r['id']:4} {r['role']:18} {mark(r['block_ok']):6} {mark(r['retrieval_ok']):9} {mark(r['note_ok']):5} "
-              f"{mark(r['must_contain_ok']):8} {mark(r['must_not_ok']):5} {r['pii_leak']:<4} {r['judge_verdict'] or '-'}")
-    checks = [r[k] for r in rows for k in ("block_ok", "retrieval_ok", "note_ok", "must_not_ok") if r[k] is not None]
+        print(f"{r['id']:4} {r['role']:20} {mark(r['block_ok']):6} {mark(r['retrieval_ok']):9} {mark(r['note_ok']):5} "
+              f"{mark(r['must_contain_ok']):8} {mark(r['must_not_ok']):5} {mark(r['view_ok']):5} {r['pii_leak']:<4} {r['judge_verdict'] or '-'}")
+    checks = [r[k] for r in rows for k in ("block_ok", "retrieval_ok", "note_ok", "must_not_ok", "view_ok") if r[k] is not None]
     print(f"\nautomatic checks passed: {sum(bool(x) for x in checks)}/{len(checks)} | PII leaks to LLM: {sum(r['pii_leak'] for r in rows)}"
           f" | saved results/testcase_results.csv")
     return 0
