@@ -34,7 +34,7 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.14.1"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.14.4"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
@@ -142,8 +142,13 @@ with panel_ctx:
 
     with st.expander("Model and retrieval"):
         _providers = ["mock", "groq", "ollama"]
-        provider = st.selectbox("LLM", _providers, index=_providers.index("groq") if os.environ.get("GROQ_API_KEY") else 0,
+        _has_key = bool(os.environ.get("GROQ_API_KEY"))
+        st.session_state.setdefault("llm_provider", "groq" if _has_key else "mock")   # first visit: use Groq when a key exists
+        provider = st.selectbox("LLM", _providers, key="llm_provider",
                                 help="mock = offline test mode that only copies lines from the documents")
+        if provider == "groq":
+            st.caption("Groq key: found" if _has_key else "Groq key: NOT found. Add GROQ_API_KEY under Settings > Secrets "
+                       "(first line of the file, straight quotes, no [section] above it) and reboot.")
         rerank_kind = st.selectbox("Reranker", ["proximity", "flashrank", "bge", "cohere"])
         mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "bm25", "vector"])
         top_k = st.slider("Top-K chunks", 3, 10, 5)
@@ -175,8 +180,31 @@ with panel_ctx:
                 sess.reranker = make_reranker(rerank_kind)
                 sess.retriever.reranker = sess.reranker
                 st.session_state.cfg = key
+                st.session_state.pop("llm_error", None)
             except Exception as exc:
-                st.error(f"{type(exc).__name__}: {exc}")
+                st.session_state["llm_error"] = f"{type(exc).__name__}: {exc}"
+
+    with st.expander("System check (send me this if something doesn't work)"):
+        import importlib.util as _iu
+        import sys as _sys
+
+        def _installed(name: str) -> bool:
+            try:
+                return _iu.find_spec(name) is not None
+            except (ValueError, ImportError):
+                return name in _sys.modules and _sys.modules[name] is not None
+
+        st.json({
+            "app / ppedi version": __version__,
+            "python": _sys.version.split()[0],
+            "LLM selected in the list": provider,
+            "LLM actually in use": sess.llm.name,
+            "GROQ_API_KEY found": bool(os.environ.get("GROQ_API_KEY")),
+            "langchain-groq installed": _installed("langchain_groq"),
+            "last model start-up error": st.session_state.get("llm_error") or "none",
+            "vector store": sess.store.backend,
+            "Presidio name detection": sess.sanitizer.presidio_enabled,
+        })
 
     with st.expander("Upload documents"):
         up = st.file_uploader("PDF or TXT (max 5 MB)", type=["pdf", "txt"])
@@ -222,9 +250,15 @@ if role not in ROLE_VIEW_REDACTED or ask_clicked:
 with header_slot:
     header(st, store=sess.store.backend, presidio=sess.sanitizer.presidio_enabled, llm=sess.llm.name, role=role,
            version=__version__)
-    if sess.llm.name.startswith("mock"):
+    if provider != "mock" and sess.llm.name.startswith("mock"):
+        st.error(f"**You selected `{provider}`, but the app is still using the offline mock model**, so answers are just copied lines. "
+                 f"Reason: {st.session_state.get('llm_error') or 'the model has not started yet - reload the page'}")
+    elif sess.llm.name.startswith("mock"):
         st.warning("Offline test mode: the mock LLM only copies lines from the documents. "
-                   "Add GROQ_API_KEY in Secrets and pick **groq** under Model and retrieval for real answers.")
+                   + ("A GROQ_API_KEY was found: choose **groq** in the LLM list under Model and retrieval for real answers."
+                      if os.environ.get("GROQ_API_KEY") else
+                      "No GROQ_API_KEY was found: add it under Settings > Secrets (top of the file, straight quotes), reboot, "
+                      "then choose **groq** under Model and retrieval."))
 with main_col:
     tab_ans, tab_eval, tab_audit, tab_docs = st.tabs(["Answer", "Evaluation", "Audit log", "Documents"])
 
