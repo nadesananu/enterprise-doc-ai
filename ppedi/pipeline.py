@@ -169,6 +169,15 @@ class Session:
             return self._block(ans, f"Access denied for role {role} (category: {', '.join(sorted(denied))})",
                                "RBAC block", {"q": qhash, "denied": sorted(denied)}, t0)
 
+        doc_ids = list(doc_ids) if doc_ids else None
+        auto = None
+        if doc_ids is None:
+            auto = self._auto_scope(question, role)
+            if auto:
+                doc_ids = [auto]
+                ans.notes.append(f"Searched only {self.store.docs[auto]['title']} because your question names it. "
+                                 "Pick documents under Search scope to change this.")
+
         # 2-4. local rewrite + RBAC pre-filter + hybrid search + rerank --------------------
         t1 = time.perf_counter()
         cloud = self.reranker.is_cloud
@@ -264,6 +273,26 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    _SCOPE_STOP = {"confidential", "demo", "dummy", "contract", "agreement", "pdpa", "records", "record", "txt", "pdf", "the"}
+
+    def _auto_scope(self, question: str, role: str) -> Optional[str]:
+        """If the question names exactly one document (e.g. 'StarHub business broadband'), return that doc id.
+        Words that occur in several document names count less (StarHub is in two); a clear winner needs a score >= 1.5."""
+        accessible = [d for d in self.store.docs if self.store.allowed_records(role, [d])]
+        toks: dict[str, set] = {}
+        for d in accessible:
+            t = {x for x in re.split(r"[^a-z0-9]+", d.lower()) if x and x not in self._SCOPE_STOP and len(x) >= 3}
+            toks[d] = t
+        df: dict[str, int] = {}
+        for t in toks.values():
+            for x in t:
+                df[x] = df.get(x, 0) + 1
+        q = set(re.findall(r"[a-z0-9]+", question.lower()))
+        scores = sorted(((sum(1.0 / df[x] for x in t & q), d) for d, t in toks.items()), reverse=True)
+        if scores and scores[0][0] >= 1.5 and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+            return scores[0][1]
+        return None
 
     def _humanize_citations(self, text: str) -> str:
         """[Verizon_Dummy_PDPA_Contract#chunk-3] -> [Verizon_Dummy_PDPA_Contract.pdf, p. 1, lines 38-52, clauses 3.3-3.6]"""
