@@ -34,10 +34,11 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.11.1"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.12.2"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
+    from ppedi.llm import ollama_models
     from ppedi.config import ROLE_VIEW_REDACTED
     from ppedi.evaluation import run_eval, summarize
     from ppedi.ui import (cite_chips, empty_state, header, inject_css, page_icon, panel_brand, role_badge,
@@ -146,10 +147,26 @@ with panel_ctx:
         rerank_kind = st.selectbox("Reranker", ["proximity", "flashrank", "bge", "cohere"])
         mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "bm25", "vector"])
         top_k = st.slider("Top-K chunks", 3, 10, 5)
-        key = (provider, rerank_kind)
+        llm_kwargs = {}
+        if provider == "ollama":
+            _base = _setting("OLLAMA_BASE_URL", "http://localhost:11434")
+            if _setting("PPEDI_ALLOW_CUSTOM_OLLAMA_URL", "0") == "1":   # off by default: a public app must not call arbitrary URLs
+                _base = st.text_input("Ollama server URL", value=_base)
+            else:
+                st.caption(f"Ollama server: {_base}  (set OLLAMA_BASE_URL in Secrets to change)")
+            _models, _err = ollama_models(_base)
+            _want = _setting("OLLAMA_MODEL", "llama3.1:8b")
+            if _models:
+                _model = st.selectbox("Ollama model", _models, index=_models.index(_want) if _want in _models else 0)
+            else:
+                st.warning(_err or "No models found. Run:  ollama pull llama3.1:8b")
+                _model = st.text_input("Ollama model", value=_want)
+            _think = st.checkbox("Let the model think step by step (slower, sometimes better)", value=False)
+            llm_kwargs = {"model": _model, "base_url": _base, "think": _think}
+        key = (provider, rerank_kind, tuple(sorted(llm_kwargs.items())))
         if st.session_state.get("cfg") != key:
             try:
-                sess.llm = make_llm(provider)
+                sess.llm = make_llm(provider, **llm_kwargs)
                 sess.reranker = make_reranker(rerank_kind)
                 sess.retriever.reranker = sess.reranker
                 st.session_state.cfg = key
@@ -183,8 +200,9 @@ with main_col:
 
 if ask_clicked and st.session_state.get("question", "").strip():
     try:
-        st.session_state["last"] = sess.ask(st.session_state["question"], role, doc_ids=scope or None,
-                                            top_k=top_k, mode=mode)
+        with st.spinner(f"Searching and asking {sess.llm.name} ... the first answer loads the model and can take a few minutes"):
+            st.session_state["last"] = sess.ask(st.session_state["question"], role, doc_ids=scope or None,
+                                                top_k=top_k, mode=mode)
     except Exception as exc:
         st.session_state.pop("last", None)
         with main_col:
@@ -227,7 +245,9 @@ with main_col:
                 st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
                             unsafe_allow_html=True)
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Latency", f"{a.timings.get('total_s', 0):.2f}s")
+            c1.metric("Latency", f"{a.timings.get('total_s', 0):.2f}s",
+                  help=f"search {a.timings.get('retrieval_s', 0):.1f}s | privacy layer {a.timings.get('sanitize_s', 0):.1f}s | "
+                       f"model {a.timings.get('llm_s', 0):.1f}s")
             c2.metric("Chunks used", len(a.retrieved))
             c3.metric("Entities masked", sum(v for k, v in a.pii_counts.items() if not k.startswith("REDACTED")))
             c4.metric("Hard-redacted blocks", sum(v for k, v in a.pii_counts.items() if k.startswith("REDACTED")))
@@ -250,6 +270,9 @@ with main_col:
                                 st.code(b["text"], language="text")
                         else:
                             c2.button("Reveal", key=f"reveal_{cid}", on_click=_reveal, args=(cid, role))
+            _t = a.timings
+            st.caption(f"Where the time went: search {_t.get('retrieval_s', 0):.1f}s | privacy masking {_t.get('sanitize_s', 0):.1f}s | "
+                       f"model {_t.get('llm_s', 0):.1f}s | prompt about {len(a.sent_to_llm) // 4:,} tokens | {a.model}")
             with st.expander("What was sent to the LLM (sanitized)"):
                 st.code(a.sent_to_llm, language="text")
             with st.expander("Retrieved chunks and ranking signals"):

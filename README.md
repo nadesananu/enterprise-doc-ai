@@ -24,6 +24,15 @@ python tests/test_core.py          # 16 offline tests
 streamlit run app.py
 ```
 
+## Using Ollama (local models)
+1. **Local PC (simplest, nothing leaves your machine):** install Ollama, `ollama pull llama3.1:8b`, run `streamlit run app.py`, then choose **LLM = ollama** under *Model and retrieval* and pick the model from the list (it reads your installed models).
+2. **Deployed app (Streamlit Cloud) + Colab GPU:** run `notebooks/06_ollama_server_on_colab.ipynb`, then put `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the app's Secrets. The tunnel is public and has no password: treat the URL as secret and stop the notebook when done.
+3. **Your own server:** run Ollama there, put it behind HTTPS and authentication, and set `OLLAMA_BASE_URL`.
+Notes: 7-8B models or larger are recommended (3B models struggle with analysis questions); the client asks for an 8192-token context (`OLLAMA_NUM_CTX` to change) because Ollama's small default silently truncates the retrieved context. Free-text server URLs are disabled in the deployed UI (`PPEDI_ALLOW_CUSTOM_OLLAMA_URL=1` enables them) so visitors cannot make your app call arbitrary addresses.
+
+## Test cases
+`testcases/` holds 16 questions about the Verizon sample contract with expected answers (`verizon_contract_testcases.md` / `.json`), a grading prompt (`PROMPT_grade_all_cases.md`) and a single-case judge template (`judge_prompt.md`). `python scripts/run_testcases.py [--provider groq --judge]` runs them all and writes `results/testcase_results.csv`.
+
 ## Layout
 | Path | Purpose |
 |---|---|
