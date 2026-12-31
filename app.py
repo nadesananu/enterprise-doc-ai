@@ -34,7 +34,7 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.13.1"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.13.2"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
@@ -243,7 +243,7 @@ with main_col:
                 for n in a.notes:
                     st.info(n)
                 _cited = [x for x in a.sources if x["cited"]] or a.sources[:3]
-                st.markdown("**Sources** " + cite_chips([x["citation"] for x in _cited]), unsafe_allow_html=True)
+                st.markdown(("**Sources** " if any(x["cited"] for x in a.sources) else "**Closest passages (the answer cited none)** ") + cite_chips([x["citation"] for x in _cited]), unsafe_allow_html=True)
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Latency", f"{a.timings.get('total_s', 0):.2f}s",
                   help=f"search {a.timings.get('retrieval_s', 0):.1f}s | privacy layer {a.timings.get('sanitize_s', 0):.1f}s | "
