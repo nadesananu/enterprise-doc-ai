@@ -1,8 +1,12 @@
 """Step 6: LLM inference on SANITIZED text only. Providers: mock (offline), groq, ollama."""
 from __future__ import annotations
 
+import json
+import os
 import re
 import time
+import urllib.error
+import urllib.request
 from typing import Optional
 
 from .config import DEFAULT_GROQ_MODELS, DEFAULT_OLLAMA_MODEL, get_secret
@@ -12,9 +16,10 @@ SYSTEM_PROMPT = """You are a careful enterprise document assistant.
 Rules:
 1. Answer ONLY from the CONTEXT chunks. Never use outside knowledge.
 2. Tokens like [PERSON_1], [EMAIL_1], [PHONE_2], [IP_1], [ORG_1] are privacy placeholders. Copy them
-   verbatim; never guess or invent the real value behind them.
+   verbatim; never guess or invent the real value behind them. The QUESTION uses the same placeholders as the
+   CONTEXT: if the question says [ORG_2], it means the same company as [ORG_2] in the context.
 3. Tokens like [REDACTED_CDR] mean the content was removed for privacy; say so if relevant.
-4. Cite every claim with the chunk id in square brackets, e.g. [Doc_Title#chunk-3].
+4. Cite every claim with the chunk id in square brackets, e.g. [DOC1#chunk-3].
 5. Tables arrive one cell per line: a person's values are the lines directly after their name until the next
    person. Only pair a value with a person when they are in the same row/block; if the layout is ambiguous, say so
    instead of guessing.
@@ -148,14 +153,71 @@ class GroqLLM(BaseLLM):
 
 
 class OllamaLLM(BaseLLM):
-    def __init__(self, model: str = DEFAULT_OLLAMA_MODEL, base_url: str = "http://localhost:11434"):
-        from langchain_ollama import ChatOllama
+    """Talks to an Ollama server over its HTTP API (no extra Python package needed).
 
-        self.name = "ollama:" + model
-        self._c = ChatOllama(model=model, base_url=base_url, temperature=0)
+    base_url  : http://localhost:11434 locally, or a remote/tunnelled server (env OLLAMA_BASE_URL).
+    num_ctx   : context window. Ollama's default (2-4k tokens) silently truncates a RAG prompt, so we ask for 8192.
+    keep_alive: how long the model stays in memory after an answer. Ollama's default is 5 minutes, so a big model
+                would be re-loaded (slow!) for almost every question; we ask for 30 minutes (env OLLAMA_KEEP_ALIVE).
+    think     : default False = switch off the step-by-step "thinking" of reasoning models (several times faster for
+                document questions). True = let the model think (env OLLAMA_THINK=true). If a model has no such
+                switch the server answers HTTP 400 and we retry without the flag.
+    """
+
+    def __init__(self, model: Optional[str] = None, base_url: Optional[str] = None, timeout: Optional[int] = None,
+                 num_ctx: Optional[int] = None, keep_alive: Optional[str] = None, think: Optional[bool] = None):
+        self.base_url = (base_url or os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434").rstrip("/")
+        if not self.base_url.startswith(("http://", "https://")):
+            raise ValueError("Ollama URL must start with http:// or https://")
+        self.model = model or os.environ.get("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL
+        self.timeout = int(timeout or os.environ.get("OLLAMA_TIMEOUT") or 900)
+        self.num_ctx = int(num_ctx or os.environ.get("OLLAMA_NUM_CTX") or 8192)
+        self.keep_alive = keep_alive or os.environ.get("OLLAMA_KEEP_ALIVE") or "30m"
+        env_think = (os.environ.get("OLLAMA_THINK") or "").strip().lower()
+        self.think = think if think is not None else {"false": False, "0": False, "true": True, "1": True}.get(env_think, False)
+        self.name = "ollama:" + self.model
+
+    def _post(self, payload: dict) -> dict:
+        req = urllib.request.Request(f"{self.base_url}/api/chat", data=json.dumps(payload).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+            return json.load(resp)
 
     def invoke(self, system, user, **meta):
-        return self._c.invoke([("system", system), ("human", user)]).content
+        payload = {"model": self.model, "stream": False, "keep_alive": self.keep_alive,
+                   "options": {"temperature": 0, "num_ctx": self.num_ctx},
+                   "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if self.think is not None:
+            payload["think"] = self.think
+        try:
+            try:
+                data = self._post(payload)
+            except urllib.error.HTTPError as exc:
+                detail = exc.read()[:300].decode("utf-8", "replace")
+                if exc.code == 400 and "think" in payload and "think" in detail.lower():
+                    payload.pop("think")  # this model has no thinking switch: retry plainly
+                    data = self._post(payload)
+                else:
+                    hint = f" (is the model pulled?  ollama pull {self.model})" if exc.code == 404 else ""
+                    raise RuntimeError(f"Ollama returned HTTP {exc.code}{hint}: {detail}") from exc
+        except urllib.error.URLError as exc:
+            raise RuntimeError(f"Cannot reach Ollama at {self.base_url}: {getattr(exc, 'reason', exc)}") from exc
+        except TimeoutError as exc:
+            raise RuntimeError(f"Ollama did not answer within {self.timeout}s - use a smaller model or turn thinking off") from exc
+        content = data.get("message", {}).get("content", "")
+        return re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+
+
+def ollama_models(base_url: Optional[str] = None, timeout: float = 3.0) -> tuple[list[str], str]:
+    """(installed model names, error message). Error is '' on success."""
+    base = (base_url or os.environ.get("OLLAMA_BASE_URL") or "http://localhost:11434").rstrip("/")
+    try:
+        with urllib.request.urlopen(f"{base}/api/tags", timeout=timeout) as resp:
+            data = json.load(resp)
+        return sorted(m["name"] for m in data.get("models", [])), ""
+    except Exception as exc:  # unreachable, not Ollama, bad URL ...
+        reason = getattr(exc, "reason", exc)
+        return [], f"Cannot reach Ollama at {base}: {reason}"
 
 
 def make_llm(provider: str = "mock", **kw) -> BaseLLM:

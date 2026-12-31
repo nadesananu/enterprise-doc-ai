@@ -73,6 +73,7 @@ class Session:
         self.retriever = Retriever(self.store, self.reranker)
         self.llm = llm or MockLLM()
         self.limiter = RateLimiter(max_calls=rate_limit_per_min)
+        self._doc_alias: dict[str, str] = {}   # real doc id -> neutral label (DOC1, DOC2 ...) used in LLM prompts
 
     # ------------------------------------------------------------------ Flow A: ingestion
     def ingest_text(self, name: str, text: str, category: str, is_sample: bool = False,
@@ -170,8 +171,10 @@ class Session:
             sr = self._sanitize_record(c.record)
             for k, v in sr.counts.items():
                 counts[k] = counts.get(k, 0) + v
-            items.append((c.record.chunk_id, c.record.heading, sr.text))
-            ctx_pairs.append((c.record.chunk_id, sr.text))
+            label = self._label(c.record)             # neutral id: file names can contain company / person names
+            head = self.sanitizer.sanitize(c.record.heading, self.vault).text if c.record.heading else ""
+            items.append((label, head, sr.text))
+            ctx_pairs.append((label, sr.text))
         qs = self.sanitizer.sanitize(question, self.vault)  # after chunks so known names are masked too
         for k, v in qs.counts.items():
             counts[k] = counts.get(k, 0) + v
@@ -200,6 +203,7 @@ class Session:
             ans.warnings.append("Could not verify that this value belongs to the person asked about - check the source chunk.")
 
         ans.redacted_available = self._redacted_available(question, res.chunks)
+        ans.sanitized_answer = self._unalias(ans.sanitized_answer)   # DOC1#chunk-3 -> real chunk id
         note = self._redaction_note(question, res.chunks, ans.sanitized_answer)
         if note:
             if role in ROLE_VIEW_REDACTED:
@@ -223,6 +227,14 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    def _label(self, rec: ChunkRecord) -> str:
+        alias = self._doc_alias.setdefault(rec.doc_id, f"DOC{len(self._doc_alias) + 1}")
+        return f"{alias}#chunk-{rec.index}"
+
+    def _unalias(self, text: str) -> str:
+        rev = {a: d for d, a in self._doc_alias.items()}
+        return re.sub(r"\b(DOC\d+)#chunk-(\d+)\b", lambda m: f"{rev.get(m.group(1), m.group(1))}#chunk-{m.group(2)}", text)
 
     @staticmethod
     def _redacted_available(question: str, chunks) -> list:

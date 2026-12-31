@@ -121,6 +121,31 @@ def _name_surfaces(name: str) -> set[str]:
     return out
 
 
+_ORG_SUFFIX = re.compile(r"[\s,]*\b(?:Pte\.?\s*Ltd\.?|Sdn\.?\s*Bhd\.?|Ltd\.?|Inc\.?|LLC|LLP|Corp(?:oration)?\.?|Limited)\s*$", re.I)
+_ORG_GENERIC = {"the", "sample", "example", "placeholder", "global", "national", "international", "first", "new", "group",
+                "company", "services", "business", "customer", "data"}
+
+
+def org_aliases(name: str) -> set[str]:
+    """'MERIDIAN LOGISTICS PTE. LTD.' -> {'MERIDIAN LOGISTICS', 'MERIDIAN'}: how people refer to the company in text/questions."""
+    core = re.sub(r"\([^)]*\)", " ", name)
+    prev = None
+    while prev != core:
+        prev = core
+        core = _ORG_SUFFIX.sub("", core).strip()
+    core = re.sub(r"\s+", " ", core).strip()
+    out = {core} if core else set()
+    first = core.split(" ")[0] if core else ""
+    if len(first) >= 5 and first.lower() not in _ORG_GENERIC and first != core:
+        out.add(first)
+    return out - {name}
+
+
+def harvest_orgs(text: str) -> set[str]:
+    rx = next(r for t, r, _ in ENTITY_PATTERNS if t == "ORG")
+    return {re.sub(r"\s+", " ", m.group(0)).strip() for m in rx.finditer(text)}
+
+
 # --------------------------------------------------------------------------------------
 # VAULT (AES-256-GCM, session scoped, RAM only)
 # --------------------------------------------------------------------------------------
@@ -190,6 +215,9 @@ class Vault:
         self._index[self._idx(typ, norm)] = ph
         if typ == "PERSON":
             for alt in _name_surfaces(surface):
+                self._add_alias(ph, typ, alt)
+        elif typ == "ORG":
+            for alt in org_aliases(surface):
                 self._add_alias(ph, typ, alt)
         return ph
 
@@ -264,6 +292,8 @@ class SanitizeResult:
 class Sanitizer:
     def __init__(self, use_presidio: str | bool = "auto") -> None:
         self.gazetteer: set[str] = set()
+        self.org_gazetteer: set[str] = set()
+        self._org_alias_map: dict[str, str] = {}
         self._analyzer = None
         if use_presidio in ("auto", True):
             self._analyzer = self._load_presidio(strict=use_presidio is True)
@@ -299,6 +329,10 @@ class Sanitizer:
     def learn(self, text: str) -> None:
         """Called at ingestion: remember names that NER may miss."""
         self.gazetteer |= harvest_names(text)
+        for org in harvest_orgs(text) - self.org_gazetteer:
+            self.org_gazetteer.add(org)
+            for alias in org_aliases(org):
+                self._org_alias_map.setdefault(Vault._norm("ORG", alias), org)
 
     # -- detection
     def _person_spans_presidio(self, text: str) -> list[tuple[int, int, str]]:
@@ -320,6 +354,9 @@ class Sanitizer:
         for name in self.gazetteer:
             for s in _name_surfaces(name):
                 surfaces[s] = "PERSON"
+        for org in self.org_gazetteer:
+            for alias in org_aliases(org):
+                surfaces[alias] = "ORG"
         for s, t in vault.known_surfaces():
             surfaces[s] = t
         if not surfaces:
@@ -376,7 +413,10 @@ class Sanitizer:
             text = apply_spans(text, extra)
         spans = self.detect(text, vault)
         for s, e, typ in sorted(spans, key=lambda x: -x[0]):
-            ph = vault.put(typ, text[s:e])
+            surface = text[s:e]
+            if typ == "ORG":  # "Meridian" -> the same placeholder as "MERIDIAN LOGISTICS PTE. LTD."
+                surface = self._org_alias_map.get(Vault._norm("ORG", surface), surface)
+            ph = vault.put(typ, surface)
             counts[typ] += 1
             text = text[:s] + ph + text[e:]
         return SanitizeResult(text=text, counts=dict(counts))

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from collections import Counter
 from dataclasses import dataclass, field
@@ -71,6 +72,11 @@ def rewrite_query(query: str) -> list[str]:
             seen.add(v.lower())
             out.append(v)
     return out
+
+
+def is_broad_query(query: str) -> bool:
+    """Checklist-style questions (e.g. 'main risks') whose evidence is spread over many clauses."""
+    return any(isinstance(extra, list) and len(extra) >= 4 and rx.search(query) for rx, extra in SYNONYMS)
 
 
 # ----------------------------------------------------------------------------- BM25 / RRF
@@ -253,6 +259,8 @@ class Retriever:
                  rerank_text_fn: Optional[Callable[[ChunkRecord], str]] = None) -> RetrievalResult:
         assert mode in self.MODES, f"mode must be one of {self.MODES}"
         doc_ids = list(doc_ids) if doc_ids else None
+        if is_broad_query(query):
+            top_k = max(top_k, int(os.environ.get("PPEDI_BROAD_TOP_K", 8)))  # 'main risks' etc. need many clauses
         allowed = self.store.allowed_records(role, doc_ids)  # RBAC + document filter FIRST
         variants = rewrite_query(query)
         if not allowed:
