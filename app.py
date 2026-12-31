@@ -34,7 +34,7 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.13.0"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.13.1"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
