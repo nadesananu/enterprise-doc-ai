@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Iterable, Optional, Union
 
 from .audit import AuditLog, sha256_hex
-from .chunking import (build_line_index, chunk_document, clean_pages, clause_range, extract_pages, locate_chunk,
-                       normalize_text)
-from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, ROLE_VIEW_REDACTED, validate_role
-from .guardrails import RateLimiter, denied_categories, detect_injection
+from .chunking import (build_line_index, chunk_by_sections, chunk_document, clean_pages, clause_range, extract_pages,
+                       locate_chunk, normalize_text)
+from .config import GROUP_LABELS, ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, ROLE_VIEW_REDACTED, validate_role
+from .guardrails import RateLimiter, denied_categories, denied_groups, detect_injection
 from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt, verify_contact_answer
 from .privacy import Sanitizer, Vault, hard_redaction_spans
 from .retrieval import ProximityReranker, Reranker, Retriever, content_terms, tokenize
@@ -45,6 +45,7 @@ class Answer:
     timings: dict = field(default_factory=dict)
     query_variants: list = field(default_factory=list)
     sources: list = field(default_factory=list)       # [{chunk_id, file, where, clauses, heading, excerpt, cited}]
+    model_meta: dict = field(default_factory=dict)    # what the model backend reported (finish reason, reasoning size ...)
     verification: str = "n/a"                         # n/a | verified | corrected | unverified
     warnings: list = field(default_factory=list)
     notes: list = field(default_factory=list)          # neutral information for the user
@@ -84,11 +85,12 @@ class Session:
         doc_id = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(name).stem)
         self.sanitizer.learn(text)
         hard = hard_redaction_spans(text)
-        flags = stamp_flags(category)
         recs = []
         line_idx = build_line_index(pages, count_blank) if pages else None
         hint = (1, 0)
-        for ch in chunk_document(text):
+        chunk_list = chunk_by_sections(text) if category == "procurement" else [(c, None) for c in chunk_document(text)]
+        for ch, group in chunk_list:
+            flags = stamp_flags(category, group)
             loc = locate_chunk(ch.text, line_idx, hint) if line_idx else None
             if loc:
                 hint = loc[0]
@@ -102,7 +104,7 @@ class Session:
                                     page_start=0 if (loc is None or count_blank) else loc[0][0],
                                     page_end=0 if (loc is None or count_blank) else loc[1][0],
                                     line_start=loc[0][1] if loc else 0, line_end=loc[1][1] if loc else 0,
-                                    clauses=clause_range(ch.text) if not count_blank else ""))
+                                    clauses=clause_range(ch.text) if not count_blank else "", group=group or ""))
         self.store.add_document(doc_id, doc_id, category, recs, is_sample=is_sample)
         self.registry.add(doc_id, doc_id, category, len(recs), is_sample)
         self.audit.append("Document uploaded", actor_role,
@@ -124,6 +126,8 @@ class Session:
     def load_samples(self, folder: str | Path = "data/samples") -> list[tuple[str, int]]:
         manifest = {"Verizon_Dummy_PDPA_Contract.pdf": "contracts", "hr_salary_records.txt": "hr_records",
                     "sales_pipeline_q1.txt": "sales", "staff_handbook.txt": "general"}
+        for f in sorted(Path(folder).glob("0[0-9]_*_Confidential_Demo.pdf")):   # vendor contracts with section-level access
+            manifest[f.name] = "procurement"
         out = []
         for fname, cat in manifest.items():
             p = Path(folder) / fname
@@ -156,6 +160,10 @@ class Session:
         if inj:
             return self._block(ans, f"Access denied for role {role} (prompt-injection pattern detected)",
                                "Prompt injection blocked", {"q": qhash, "pattern": inj[:40]}, t0)
+        gden = denied_groups(question, role)
+        if gden:
+            return self._block(ans, f"Access denied for role {role} (restricted data: {', '.join(GROUP_LABELS[g] for g in sorted(gden))})",
+                               "RBAC block", {"q": qhash, "denied_groups": sorted(gden)}, t0)
         denied = denied_categories(question, role)
         if denied:
             return self._block(ans, f"Access denied for role {role} (category: {', '.join(sorted(denied))})",
@@ -213,6 +221,7 @@ class Session:
             ans.warnings.append(f"Empty answer from {getattr(self.llm, 'name', 'the model')}. The passages below are the closest "
                                 "matches that were found, but the model did not use them.")
         ans.timings["llm_s"] = time.perf_counter() - t3
+        ans.model_meta = dict(getattr(self.llm, "last_meta", {}) or {})
         last = getattr(self.llm, "last_model", None)
         ans.model = f"groq:{last}" if last else self.llm.name
 
@@ -228,7 +237,7 @@ class Session:
         elif status == "unverified":
             ans.warnings.append("Could not verify that this value belongs to the person asked about - check the source chunk.")
 
-        ans.redacted_available = self._redacted_available(question, res.chunks)
+        ans.redacted_available = self._redacted_available(question, res.chunks, role)
         ans.sanitized_answer = self._unalias(ans.sanitized_answer)   # DOC1#chunk-3 -> real chunk id
         note = self._redaction_note(question, res.chunks, ans.sanitized_answer)
         if note:
@@ -285,14 +294,17 @@ class Session:
         return re.sub(r"\b(DOC\d+)#chunk-(\d+)\b", lambda m: f"{rev.get(m.group(1), m.group(1))}#chunk-{m.group(2)}", text)
 
     @staticmethod
-    def _redacted_available(question: str, chunks) -> list:
+    def _redacted_available(question: str, chunks, role: str = "Admin") -> list:
         terms = set(content_terms(question))
         need = max(1, math.ceil(len(terms) / 2)) if terms else 1
         out = []
         for c in chunks:
             if not c.record.hard_spans:
                 continue
-            labels = sorted({lbl for _, _, lbl in c.record.hard_spans})
+            permitted = ROLE_VIEW_REDACTED.get(role, set())
+            labels = sorted({lbl for _, _, lbl in c.record.hard_spans if permitted is None or lbl in permitted})
+            if not labels:
+                continue
             match = bool(terms) and any(len(terms & set(tokenize(c.record.text[a:b]))) >= need
                                         for a, b, _ in c.record.hard_spans)
             out.append({"chunk_id": c.record.chunk_id, "labels": labels, "matches_question": match})
@@ -306,10 +318,13 @@ class Session:
         Never passes through the LLM. The audit log records who viewed what (labels only, no content)."""
         validate_role(role)
         rec = self.store.records.get(chunk_id)
-        if role not in ROLE_VIEW_REDACTED or rec is None or not rec.allowed(role):
+        blocks = []
+        if role in ROLE_VIEW_REDACTED and rec is not None and rec.allowed(role):
+            labels = ROLE_VIEW_REDACTED[role]   # None = every label
+            blocks = [{"label": lbl, "text": txt} for lbl, txt in rec.hard_full if labels is None or lbl in labels]
+        if not blocks:
             self.audit.append("RBAC block", role, {"action": "view_redacted", "chunk_id": chunk_id, "sent_to_llm": False})
             raise PermissionError(f"Access denied for role {role}: viewing redacted source is not permitted")
-        blocks = [{"label": lbl, "text": txt} for lbl, txt in rec.hard_full]
         self.audit.append("Redacted source viewed", role, {
             "chunk_id": chunk_id, "labels": sorted({b["label"] for b in blocks}), "blocks": len(blocks), "sent_to_llm": False})
         return blocks

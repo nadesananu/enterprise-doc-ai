@@ -128,7 +128,12 @@ class MockLLM(BaseLLM):
 
 
 class GroqLLM(BaseLLM):
-    def __init__(self, models: Optional[list[str]] = None, api_key: Optional[str] = None, temperature: float = 0.0):
+    """Groq via langchain-groq. gpt-oss models are 'reasoning' models: they can spend the whole reply on hidden
+    reasoning and return EMPTY text. We ask for low reasoning effort (env GROQ_REASONING_EFFORT) and, if a model still
+    returns nothing, fall through to the next model in the list."""
+
+    def __init__(self, models: Optional[list[str]] = None, api_key: Optional[str] = None, temperature: float = 0.0,
+                 reasoning_effort: Optional[str] = None):
         from langchain_groq import ChatGroq
 
         key = api_key or get_secret("GROQ_API_KEY")
@@ -136,19 +141,35 @@ class GroqLLM(BaseLLM):
             raise RuntimeError("GROQ_API_KEY not set (Colab: add it under the key icon > Secrets)")
         self.models = models or list(DEFAULT_GROQ_MODELS)
         self.name = "groq:" + self.models[0]
-        self._clients = {m: ChatGroq(model=m, temperature=temperature, api_key=key) for m in self.models}
+        self.reasoning_effort = reasoning_effort or os.environ.get("GROQ_REASONING_EFFORT") or "low"
+        self._clients = {}
+        for m in self.models:
+            kw = dict(model=m, temperature=temperature, api_key=key)
+            if "gpt-oss" in m:
+                kw["model_kwargs"] = {"reasoning_effort": self.reasoning_effort}
+            self._clients[m] = ChatGroq(**kw)
         self.last_model: Optional[str] = None
+        self.last_meta: dict = {}
 
     def invoke(self, system, user, **meta):
-        last_exc = None
-        for m in self.models:  # automatic fallback (rate limit / model error)
+        last_exc, saw_empty = None, False
+        for m in self.models:  # automatic fallback (rate limit / model error / empty reply)
             try:
                 out = self._clients[m].invoke([("system", system), ("human", user)])
+                text = out.content if isinstance(out.content, str) else str(out.content)
+                self.last_meta = {"model": m, "finish_reason": (getattr(out, "response_metadata", None) or {}).get("finish_reason"),
+                                  "answer_chars": len(text.strip()),
+                                  "reasoning_chars": len((getattr(out, "additional_kwargs", None) or {}).get("reasoning_content") or "")}
+                if not text.strip():
+                    saw_empty = True
+                    continue
                 self.last_model = m
-                return out.content if isinstance(out.content, str) else str(out.content)
+                return text
             except Exception as exc:
                 last_exc = exc
                 time.sleep(0.5)
+        if saw_empty and last_exc is None:
+            return ""
         raise RuntimeError(f"All Groq models failed: {last_exc}")
 
 
@@ -176,6 +197,7 @@ class OllamaLLM(BaseLLM):
         env_think = (os.environ.get("OLLAMA_THINK") or "").strip().lower()
         self.think = think if think is not None else {"false": False, "0": False, "true": True, "1": True}.get(env_think, False)
         self.name = "ollama:" + self.model
+        self.last_meta: dict = {}
 
     def _post(self, payload: dict) -> dict:
         req = urllib.request.Request(f"{self.base_url}/api/chat", data=json.dumps(payload).encode("utf-8"),
@@ -205,7 +227,19 @@ class OllamaLLM(BaseLLM):
         except TimeoutError as exc:
             raise RuntimeError(f"Ollama did not answer within {self.timeout}s - use a smaller model or turn thinking off") from exc
         content = data.get("message", {}).get("content", "")
-        return re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+        content = re.sub(r"<think>.*?</think>", "", content, flags=re.S).strip()
+        self.last_meta = {"model": self.model, "done_reason": data.get("done_reason"), "answer_chars": len(content),
+                          "thinking_chars": len(data.get("message", {}).get("thinking") or ""), "think_flag": payload.get("think")}
+        if not content and "think" in payload:   # empty reply: try once with the thinking switch flipped
+            payload["think"] = not payload["think"]
+            try:
+                data = self._post(payload)
+                content = re.sub(r"<think>.*?</think>", "", data.get("message", {}).get("content", ""), flags=re.S).strip()
+                self.last_meta["retried_with_think"] = payload["think"]
+                self.last_meta["answer_chars"] = len(content)
+            except Exception:
+                pass
+        return content
 
 
 def ollama_models(base_url: Optional[str] = None, timeout: float = 3.0) -> tuple[list[str], str]:

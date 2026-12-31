@@ -14,6 +14,7 @@ HEADING_RE = re.compile(
     r"^(?:SCHEDULE\s+\d+.*"
     r"|Part\s+[A-Z]\s*-.*"
     r"|\d{1,2}\.\s+[A-Z][A-Z ,&/()-]{3,}"
+    r"|\d{1,2}\.\s+[A-Z][A-Za-z ,&/()-]{3,70}"
     r"|[A-Z][A-Z ,&/()-]{12,})$",
     re.M,
 )
@@ -204,3 +205,43 @@ def chunk_document(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERL
                 heading = h
         chunks.append(Chunk(index=i, text=text[s:e], start=s, end=e, heading=heading))
     return chunks
+
+
+# ---------------------------------------------------------------------------------------- section-level groups
+_SECTION_RE = re.compile(r"(?m)^(\d{1,2})\.\s+[A-Z]\S.*$")
+
+
+def chunk_by_sections(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[tuple["Chunk", str]]:
+    """Chunk a vendor contract section by section, so no chunk mixes access groups (e.g. prices vs. personnel data).
+    Returns [(chunk, group)] with group from config.PROCUREMENT_SECTION_GROUPS; single lines matching
+    config.PROCUREMENT_RESTRICTED_LINES (e.g. the purchase-order number) are split out as restricted."""
+    from .config import (PROCUREMENT_COVER_GROUP, PROCUREMENT_DEFAULT_GROUP, PROCUREMENT_RESTRICTED_LINES,
+                         PROCUREMENT_SECTION_GROUPS)
+
+    restricted = [re.compile(p, re.I) for p in PROCUREMENT_RESTRICTED_LINES]
+    marks = [(m.start(), int(m.group(1))) for m in _SECTION_RE.finditer(text)]
+    bounds = [(0, None)] + marks
+    out: list[tuple[Chunk, str]] = []
+    idx = 0
+    for k, (start, num) in enumerate(bounds):
+        end = bounds[k + 1][0] if k + 1 < len(bounds) else len(text)
+        if end <= start:
+            continue
+        sec_group = PROCUREMENT_COVER_GROUP if num is None else PROCUREMENT_SECTION_GROUPS.get(num, PROCUREMENT_DEFAULT_GROUP)
+        # contiguous runs of lines with the same effective group
+        runs: list[list] = []
+        pos = start
+        for line in text[start:end].splitlines(keepends=True):
+            g = PROCUREMENT_DEFAULT_GROUP if any(r.search(line) for r in restricted) else sec_group
+            if runs and runs[-1][2] == g:
+                runs[-1][1] = pos + len(line)
+            else:
+                runs.append([pos, pos + len(line), g])
+            pos += len(line)
+        for rs, re_, group in runs:
+            if not text[rs:re_].strip():
+                continue
+            for ch in chunk_document(text[rs:re_], size, overlap):
+                out.append((Chunk(index=idx, text=ch.text, start=rs + ch.start, end=rs + ch.end, heading=ch.heading), group))
+                idx += 1
+    return out

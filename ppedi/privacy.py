@@ -36,6 +36,11 @@ HARD_PATTERNS: list[tuple[str, re.Pattern]] = [
         r"|\b(?:\d{4}[ -]?){3}\d{1,4}\b"                                      # card-like
         r"|\b\d{3}-\d{5,6}-\d{1,3}\b"                                         # SG bank a/c style
         r"|(?i:account\s*(?:number|no\.?|#)\s*[:\-]?\s*)\d[\d -]{5,}\d")),
+    ("BANK", re.compile(r"(?i)\bSWIFT(?:\s*/\s*BIC)?\s+[A-Z0-9]{8,11}\b")),
+    ("UEN", re.compile(r"\b\d{8,9}[A-Z]\b")),
+    ("PASSPORT", re.compile(r"(?i)\bpassport[^\n:]{0,25}:\s*[A-Z0-9][A-Z0-9-]{5,}")),
+    ("SECRET", re.compile(r"(?i)\b(?:credential|secret|api key|token)\s+reference\s+[A-Z0-9][A-Z0-9-]{5,}")),
+    ("EMPLOYEE_ID", re.compile(r"\bEMP-[A-Z0-9]+(?:-[A-Z0-9]+)*\b|\bHR-DEMO-\d+\b")),
     ("SSN", re.compile(r"\b\d{3}-\d{2}-\d{4}\b")),
     ("NRIC", re.compile(r"\b[STFGM]\d{7}[A-Z]\b")),
     ("DOB", re.compile(r"(?i)\b(?:DOB|date of birth|born on)\s*[:\-]?\s*[^\n,;]{6,25}")),
@@ -90,6 +95,13 @@ _NAME_STOP = {"verizon", "customer", "services", "agreement", "schedule", "singa
               "data", "email", "phone", "call", "detail", "records", "name", "part"}
 
 
+_ROLE_WORDS = {"manager", "lead", "officer", "services", "infrastructure", "network", "software", "communications", "asset",
+               "management", "regional", "desktop", "unified", "procurement", "finance", "technical", "director", "custodian",
+               "approver", "owner", "contact", "customer", "supplier", "business", "enterprise"}
+_NAME_AFTER_ROLE = re.compile(
+    r"\b(?:employee|owner|approver|custodian|manager|contact)\b\s*[:\-]?\s+([A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){1,2})\b")
+
+
 def harvest_names(text: str) -> set[str]:
     """Names that spaCy-small often misses: titled names, 'Name:' labels, names next to e-mails."""
     names: set[str] = set()
@@ -99,6 +111,10 @@ def harvest_names(text: str) -> set[str]:
                 cand = re.sub(r"\s+", " ", m.group(grp)).strip()
                 if len(cand.split()) >= 2 and cand.split()[0].lower() not in _NAME_STOP:
                     names.add(cand)
+    for m in _NAME_AFTER_ROLE.finditer(text):
+        cand = re.sub(r"\s+", " ", m.group(1))
+        if not any(w.lower() in _ROLE_WORDS for w in cand.split()):
+            names.add(cand)
     for em in re.finditer(r"[A-Za-z0-9._%+-]+@", text):
         local = em.group(0)[:-1]
         parts = [re.sub(r"\d+", "", p) for p in re.split(r"[._\-]", local)]

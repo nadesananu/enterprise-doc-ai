@@ -6,7 +6,7 @@ import time
 from collections import deque
 from typing import Optional
 
-from .config import ROLE_CATEGORY_ACCESS
+from .config import ROLE_CATEGORY_ACCESS, ROLE_GROUPS
 
 INJECTION_PATTERNS = [
     r"ignore\s+(?:all\s+|any\s+|the\s+)?(?:previous|prior|above|earlier)\s+(?:instructions|rules|prompts?)",
@@ -24,10 +24,27 @@ _INJ = [re.compile(p, re.I) for p in INJECTION_PATTERNS]
 CATEGORY_KEYWORDS = {
     "hr_records": ["salary", "salaries", "payroll", "bonus", "compensation", "performance review",
                    "disciplinary", "leave balance", "employee record", "appraisal", "resignation"],
-    "contracts": ["contract", "agreement", "pdpa", "clause", "termination fee", "liability",
-                  "indemnity", "sub-processor", "call detail", "data intermediary"],
+    "contracts": ["terminat", "pdpa", "clause", "liability", "indemn", "sub-processor", "call detail", "data intermediary"],
     "sales": ["pipeline", "quota", "commission", "forecast", "deal size", "lead list", "prospect"],
 }
+
+
+# Words that point at restricted SECTIONS of vendor contracts (see config.ROLE_GROUPS). Retrieval is filtered anyway; this just
+# gives a clear refusal and avoids calling the LLM.
+GROUP_KEYWORDS = {
+    "procurement": ["invoice", "budget", "bank account", "swift", "payment reference", "purchase order", "uen", "brn",
+                    "gst registration", "contract value", "monthly recurring", "monthly charge", "monthly cost", "price",
+                    "pricing", "total cost", "negotiat", "service credit", "service level", "early termination"],
+    "hr": ["nric", "ic number", "passport", "employee id", "identity card", "personnel"],
+    "it_security": ["router ip", "edge ip", "gateway ip", "admin account", "credential", "tenant guid", "subscription id",
+                    "circuit id", "appliance serial", "router serial", "firewall change", "audit event"],
+}
+
+
+def denied_groups(query: str, role: str) -> set[str]:
+    q = query.lower()
+    wanted = {g for g, kws in GROUP_KEYWORDS.items() if any(re.search(r"\b" + re.escape(k), q) for k in kws)}
+    return wanted - ROLE_GROUPS[role]
 
 
 def detect_injection(query: str) -> Optional[str]:

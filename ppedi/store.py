@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
-from .config import ROLES, ROLE_CATEGORY_ACCESS, role_flag
+from .config import ROLE_CATEGORY_ACCESS, ROLE_GROUPS, ROLES, role_flag
 
 
 @dataclass
@@ -37,6 +37,7 @@ class ChunkRecord:
     line_start: int = 0         # line numbers of the extracted text on that page (TXT: real file lines)
     line_end: int = 0
     clauses: str = ""           # e.g. "3.3\u20133.6"
+    group: str = ""             # section-level access group (procurement documents), e.g. "procurement"
 
     def location(self) -> str:
         parts = []
@@ -66,7 +67,10 @@ class ChunkRecord:
         return bool(self.flags.get(role_flag(role)))
 
 
-def stamp_flags(category: str) -> dict:
+def stamp_flags(category: str, group: Optional[str] = None) -> dict:
+    """allow_<role> flags. With a section `group` (procurement documents) the group decides, otherwise the category."""
+    if group:
+        return {role_flag(r): group in ROLE_GROUPS[r] and category in ROLE_CATEGORY_ACCESS[r] for r in ROLES}
     return {role_flag(r): category in ROLE_CATEGORY_ACCESS[r] for r in ROLES}
 
 
