@@ -205,6 +205,13 @@ class Session:
         user_prompt = build_user_prompt(qs.text, items)
         ans.sent_to_llm = user_prompt
         ans.sanitized_answer = self.llm.invoke(SYSTEM_PROMPT, user_prompt, question=qs.text, context=ctx_pairs)
+        if not (ans.sanitized_answer or "").strip():   # some models return only hidden reasoning / nothing: retry once
+            ans.sanitized_answer = self.llm.invoke(SYSTEM_PROMPT, user_prompt, question=qs.text, context=ctx_pairs)
+        if not (ans.sanitized_answer or "").strip():
+            ans.sanitized_answer = ("The model returned an empty answer, so nothing can be shown. Please ask again, "
+                                    "or pick a different model under Model and retrieval.")
+            ans.warnings.append(f"Empty answer from {getattr(self.llm, 'name', 'the model')}. The passages below are the closest "
+                                "matches that were found, but the model did not use them.")
         ans.timings["llm_s"] = time.perf_counter() - t3
         last = getattr(self.llm, "last_model", None)
         ans.model = f"groq:{last}" if last else self.llm.name
