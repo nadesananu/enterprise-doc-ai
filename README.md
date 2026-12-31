@@ -24,6 +24,9 @@ python tests/test_core.py          # 16 offline tests
 streamlit run app.py
 ```
 
+## Sources in answers
+Every answer shows where it comes from: file name, PDF page, line range and clause numbers (text files: real line numbers), plus a short excerpt. Excerpts are re-hydrated with the same role rules as the answer, so a role that cannot see real names or e-mails sees placeholders there too. Line numbers count the text lines extracted from the page and may differ slightly from your PDF viewer's wrapping; search the quoted words to jump to the exact spot.
+
 ## Using Ollama (local models)
 1. **Local PC (simplest, nothing leaves your machine):** install Ollama, `ollama pull llama3.1:8b`, run `streamlit run app.py`, then choose **LLM = ollama** under *Model and retrieval* and pick the model from the list (it reads your installed models).
 2. **Deployed app (Streamlit Cloud) + Colab GPU:** run `notebooks/06_ollama_server_on_colab.ipynb`, then put `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in the app's Secrets. The tunnel is public and has no password: treat the URL as secret and stop the notebook when done.

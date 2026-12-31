@@ -1,7 +1,22 @@
-# Smallest set that runs the whole app on any Python version (including 3.14).
-# Without chromadb/spacy the app automatically uses its in-memory vector fallback and regex PII detection.
-streamlit>=1.35
+# --- core (needed for everything) ---
 pypdf>=4.0
 cryptography>=42.0
+chromadb>=0.5
 pandas
+matplotlib
+
+# --- privacy layer (Presidio + spaCy NER; the app falls back to regex+gazetteer if absent) ---
+presidio-analyzer>=2.2
+spacy>=3.7            # then:  python -m spacy download en_core_web_sm
+
+# --- LLM providers ---
 langchain-groq>=0.2
+
+# --- UI / tests ---
+streamlit>=1.35
+pytest
+
+# --- optional rerankers (pick one; see notebooks/02) ---
+# flashrank
+# sentence-transformers
+# cohere

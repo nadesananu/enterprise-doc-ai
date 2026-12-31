@@ -34,7 +34,7 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.12.2"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.13.0"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
@@ -242,8 +242,8 @@ with main_col:
                     st.warning(w)
                 for n in a.notes:
                     st.info(n)
-                st.markdown("**Sources** " + cite_chips(a.cited or [r["chunk_id"] for r in a.retrieved[:3]]),
-                            unsafe_allow_html=True)
+                _cited = [x for x in a.sources if x["cited"]] or a.sources[:3]
+                st.markdown("**Sources** " + cite_chips([x["citation"] for x in _cited]), unsafe_allow_html=True)
             c1, c2, c3, c4 = st.columns(4)
             c1.metric("Latency", f"{a.timings.get('total_s', 0):.2f}s",
                   help=f"search {a.timings.get('retrieval_s', 0):.1f}s | privacy layer {a.timings.get('sanitize_s', 0):.1f}s | "
@@ -273,6 +273,17 @@ with main_col:
             _t = a.timings
             st.caption(f"Where the time went: search {_t.get('retrieval_s', 0):.1f}s | privacy masking {_t.get('sanitize_s', 0):.1f}s | "
                        f"model {_t.get('llm_s', 0):.1f}s | prompt about {len(a.sent_to_llm) // 4:,} tokens | {a.model}")
+            if a.sources:
+                with st.expander("Source passages with page and line numbers", expanded=any(x["cited"] for x in a.sources)):
+                    st.caption("Page numbers are the PDF's pages. Line numbers count the text lines read from that page, which can differ "
+                               "slightly from how your PDF viewer wraps lines, so search the quoted words (Ctrl+F) to jump to the exact spot. "
+                               "Text files use their real line numbers.")
+                    for x in a.sources:
+                        st.markdown(f"**{x['file']}** - {x['where'] or 'location not available'}"
+                                    + ("  (cited in the answer)" if x["cited"] else ""))
+                        if x["heading"]:
+                            st.caption(x["heading"])
+                        st.text(x["excerpt"])
             with st.expander("What was sent to the LLM (sanitized)"):
                 st.code(a.sent_to_llm, language="text")
             with st.expander("Retrieved chunks and ranking signals"):
