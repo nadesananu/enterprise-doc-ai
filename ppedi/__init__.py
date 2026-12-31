@@ -6,4 +6,4 @@ from .retrieval import make_reranker
 
 __all__ = ["Session", "Answer", "make_llm", "make_reranker", "ROLES", "CATEGORIES",
            "ROLE_CATEGORY_ACCESS", "ROLE_REHYDRATE", "get_secret"]
-__version__ = "1.12.2"
+__version__ = "1.13.0"

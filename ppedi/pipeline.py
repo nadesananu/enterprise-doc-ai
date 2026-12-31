@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Iterable, Optional, Union
 
 from .audit import AuditLog, sha256_hex
-from .chunking import chunk_document, clean_pages, extract_pages, normalize_text
+from .chunking import (build_line_index, chunk_document, clean_pages, clause_range, extract_pages, locate_chunk,
+                       normalize_text)
 from .config import ROLE_CATEGORY_ACCESS, ROLE_REHYDRATE, ROLE_VIEW_REDACTED, validate_role
 from .guardrails import RateLimiter, denied_categories, detect_injection
 from .llm import SYSTEM_PROMPT, BaseLLM, MockLLM, build_user_prompt, verify_contact_answer
@@ -43,6 +44,7 @@ class Answer:
     model: str = ""
     timings: dict = field(default_factory=dict)
     query_variants: list = field(default_factory=list)
+    sources: list = field(default_factory=list)       # [{chunk_id, file, where, clauses, heading, excerpt, cited}]
     verification: str = "n/a"                         # n/a | verified | corrected | unverified
     warnings: list = field(default_factory=list)
     notes: list = field(default_factory=list)          # neutral information for the user
@@ -77,20 +79,30 @@ class Session:
 
     # ------------------------------------------------------------------ Flow A: ingestion
     def ingest_text(self, name: str, text: str, category: str, is_sample: bool = False,
-                    actor_role: str = "-") -> tuple[str, int]:
+                    actor_role: str = "-", pages: Optional[list] = None, count_blank: bool = False) -> tuple[str, int]:
         text = normalize_text(text)
         doc_id = re.sub(r"[^A-Za-z0-9_-]+", "_", Path(name).stem)
         self.sanitizer.learn(text)
         hard = hard_redaction_spans(text)
         flags = stamp_flags(category)
         recs = []
+        line_idx = build_line_index(pages, count_blank) if pages else None
+        hint = (1, 0)
         for ch in chunk_document(text):
+            loc = locate_chunk(ch.text, line_idx, hint) if line_idx else None
+            if loc:
+                hint = loc[0]
             rel = [(max(s, ch.start) - ch.start, min(e, ch.end) - ch.start, lbl)
                    for s, e, lbl in hard if s < ch.end and e > ch.start]
             full = [(lbl, text[s:e]) for s, e, lbl in hard if s < ch.end and e > ch.start]
             recs.append(ChunkRecord(chunk_id=f"{doc_id}#chunk-{ch.index}", doc_id=doc_id, doc_title=doc_id,
                                     category=category, index=ch.index, heading=ch.heading, text=ch.text,
-                                    flags=dict(flags), hard_spans=rel, hard_full=full))
+                                    flags=dict(flags), hard_spans=rel, hard_full=full,
+                                    source_file=Path(name).name,
+                                    page_start=0 if (loc is None or count_blank) else loc[0][0],
+                                    page_end=0 if (loc is None or count_blank) else loc[1][0],
+                                    line_start=loc[0][1] if loc else 0, line_end=loc[1][1] if loc else 0,
+                                    clauses=clause_range(ch.text) if not count_blank else ""))
         self.store.add_document(doc_id, doc_id, category, recs, is_sample=is_sample)
         self.registry.add(doc_id, doc_id, category, len(recs), is_sample)
         self.audit.append("Document uploaded", actor_role,
@@ -101,10 +113,13 @@ class Session:
     def ingest_file(self, path: str | Path, category: str, is_sample: bool = False, actor_role: str = "-"):
         path = Path(path)
         pages = extract_pages(path, path.name)
-        return self.ingest_text(path.name, clean_pages(pages), category, is_sample, actor_role)
+        return self.ingest_text(path.name, clean_pages(pages), category, is_sample, actor_role,
+                                pages=pages, count_blank=not path.suffix.lower() == ".pdf")
 
     def ingest_bytes(self, data: bytes, filename: str, category: str, actor_role: str = "-"):
-        return self.ingest_text(filename, clean_pages(extract_pages(data, filename)), category, False, actor_role)
+        pages = extract_pages(data, filename)
+        is_pdf = filename.lower().endswith(".pdf") or data[:5] == b"%PDF-"
+        return self.ingest_text(filename, clean_pages(pages), category, False, actor_role, pages=pages, count_blank=not is_pdf)
 
     def load_samples(self, folder: str | Path = "data/samples") -> list[tuple[str, int]]:
         manifest = {"Verizon_Dummy_PDPA_Contract.pdf": "contracts", "hr_salary_records.txt": "hr_records",
@@ -156,7 +171,8 @@ class Session:
         ans.query_variants = res.variants
         ans.timings["retrieval_s"] = time.perf_counter() - t1
         ans.retrieved = [{"chunk_id": c.record.chunk_id, "score": round(c.score, 4), "ranks": c.ranks,
-                          "doc": c.record.doc_id, "heading": c.record.heading} for c in res.chunks]
+                          "doc": c.record.doc_id, "heading": c.record.heading,
+                          "where": c.record.citation()} for c in res.chunks]
         if not res.chunks:
             ans.final_answer = ans.sanitized_answer = (
                 f"No documents accessible to role {role} matched this question. Nothing was sent to the LLM.")
@@ -166,7 +182,7 @@ class Session:
 
         # 5. PII / PDPA protection ----------------------------------------------------------
         t2 = time.perf_counter()
-        items, ctx_pairs, counts = [], [], {}
+        items, ctx_pairs, counts, san_texts = [], [], {}, []
         for c in res.chunks:
             sr = self._sanitize_record(c.record)
             for k, v in sr.counts.items():
@@ -175,6 +191,7 @@ class Session:
             head = self.sanitizer.sanitize(c.record.heading, self.vault).text if c.record.heading else ""
             items.append((label, head, sr.text))
             ctx_pairs.append((label, sr.text))
+            san_texts.append(sr.text)
         qs = self.sanitizer.sanitize(question, self.vault)  # after chunks so known names are masked too
         for k, v in qs.counts.items():
             counts[k] = counts.get(k, 0) + v
@@ -191,6 +208,8 @@ class Session:
         ans.timings["llm_s"] = time.perf_counter() - t3
         last = getattr(self.llm, "last_model", None)
         ans.model = f"groq:{last}" if last else self.llm.name
+
+        ans.sanitized_answer = ans.sanitized_answer.replace("\u3010", "[").replace("\u3011", "]")  # models sometimes use 【 】
 
         # 6b. grounding check: is the returned e-mail/phone really next to the person asked about?
         status, repl = verify_contact_answer(qs.text, ctx_pairs, ans.sanitized_answer)
@@ -215,7 +234,9 @@ class Session:
         ans.rehydrated_types = sorted(allowed)
         ans.final_answer = self.vault.rehydrate(ans.sanitized_answer, allowed)
         ids = {c.record.chunk_id for c in res.chunks}
-        ans.cited = [i for i in dict.fromkeys(re.findall(r"\[([^\[\]]+#chunk-\d+)\]", ans.sanitized_answer)) if i in ids]
+        ans.cited = [i for i in dict.fromkeys(re.findall(r"[\w.\-]+#chunk-\d+", ans.sanitized_answer)) if i in ids]
+        ans.sources = self._build_sources(res.chunks, san_texts, ans.cited, allowed)
+        ans.final_answer = self._humanize_citations(ans.final_answer)
 
         # 8. audit ---------------------------------------------------------------------------------
         ans.timings["total_s"] = time.perf_counter() - t0
@@ -227,6 +248,26 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    def _humanize_citations(self, text: str) -> str:
+        """[Verizon_Dummy_PDPA_Contract#chunk-3] -> [Verizon_Dummy_PDPA_Contract.pdf, p. 1, lines 38-52, clauses 3.3-3.6]"""
+        def repl(m):
+            rec = self.store.records.get(m.group(0))
+            return rec.citation() if rec else m.group(0)
+        return re.sub(r"[\w.\-]+#chunk-\d+", repl, text)
+
+    def _build_sources(self, chunks, san_texts, cited, allowed) -> list:
+        """Where each answer comes from: file, page, lines, clauses and a short excerpt. The excerpt comes from the
+        SANITIZED text and is re-hydrated with the same role rules as the answer, so it never shows more than the answer may."""
+        out = []
+        for c, san in zip(chunks, san_texts):
+            rec = c.record
+            excerpt = re.sub(r"\s+", " ", self.vault.rehydrate(san, allowed)).strip()
+            head = self.vault.rehydrate(self.sanitizer.sanitize(rec.heading, self.vault).text, allowed) if rec.heading else ""
+            out.append({"chunk_id": rec.chunk_id, "file": rec.source_file or rec.doc_id, "where": rec.location(),
+                        "citation": rec.citation(), "heading": head, "excerpt": excerpt[:420] + ("..." if len(excerpt) > 420 else ""),
+                        "cited": rec.chunk_id in cited})
+        return sorted(out, key=lambda r: (not r["cited"], 0))   # cited sources first, retrieval order kept
 
     def _label(self, rec: ChunkRecord) -> str:
         alias = self._doc_alias.setdefault(rec.doc_id, f"DOC{len(self._doc_alias) + 1}")

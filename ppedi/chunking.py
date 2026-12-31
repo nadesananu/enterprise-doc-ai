@@ -45,22 +45,79 @@ def extract_pages(source: Union[str, Path, bytes], filename: str = "") -> list[s
     return [data.decode("utf-8", errors="replace")]
 
 
+def strip_repeated(pages: list[str]) -> list[str]:
+    """Drop running headers/footers that repeat on most pages."""
+    if len(pages) < 3:
+        return pages
+    counts: Counter = Counter()
+    for p in pages:
+        keys = {re.sub(r"\bPage\s+\d+\b", "", ln).strip() for ln in p.splitlines()}
+        counts.update(k for k in keys if k)
+    repeated = {k for k, n in counts.items() if n >= max(3, int(0.6 * len(pages)))}
+    return ["\n".join(ln for ln in p.splitlines() if re.sub(r"\bPage\s+\d+\b", "", ln).strip() not in repeated)
+            for p in pages]
+
+
 def clean_pages(pages: list[str]) -> str:
     """Drop running headers/footers, repair line-wrapped emails, join pages."""
-    if len(pages) >= 3:
-        counts: Counter = Counter()
-        for p in pages:
-            keys = {re.sub(r"\bPage\s+\d+\b", "", ln).strip() for ln in p.splitlines()}
-            counts.update(k for k in keys if k)
-        repeated = {k for k, n in counts.items() if n >= max(3, int(0.6 * len(pages)))}
-        pages = [
-            "\n".join(ln for ln in p.splitlines()
-                      if re.sub(r"\bPage\s+\d+\b", "", ln).strip() not in repeated)
-            for p in pages
-        ]
+    pages = strip_repeated(pages)
     text = "\n\n".join(pages)
     text = re.sub(r"(?m)^\s*Page\s+\d+\s*$\n?", "", text)  # standalone page-number lines
     return normalize_text(text)
+
+
+# ---------------------------------------------------------------------------------------- source locations
+def _norm_line(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip().lower()
+
+
+def build_line_index(pages: list[str], count_blank: bool = False) -> dict:
+    """normalized line text -> [(page, line_no)].  PDF: line_no counts the non-empty text lines of the page
+    (running headers and 'Page N' lines excluded). TXT (count_blank=True): real file line numbers."""
+    pages = strip_repeated(pages) if not count_blank else pages
+    idx: dict = {}
+    for pi, page in enumerate(pages, 1):
+        n = 0
+        for raw in page.splitlines():
+            if not count_blank and (not raw.strip() or re.fullmatch(r"\s*Page\s+\d+\s*", raw)):
+                continue
+            n += 1
+            key = _norm_line(raw)
+            if key:
+                idx.setdefault(key, []).append((pi, n))
+    return idx
+
+
+def locate_chunk(chunk_text: str, idx: dict, hint: tuple = (1, 0)):
+    """((page, line) start, (page, line) end) of a chunk, or None. Uses exact line matches, moving forward only."""
+    keys = [_norm_line(l) for l in chunk_text.splitlines() if l.strip()]
+
+    def pick(key, floor):
+        locs = idx.get(key)
+        if not locs:
+            return None
+        return next((loc for loc in locs if loc >= floor), locs[-1])
+
+    start = next((loc for loc in (pick(k, hint) for k in keys[:8]) if loc), None)
+    if start is None:
+        return None
+    end = start
+    for k in reversed(keys[-8:]):
+        loc = pick(k, start)
+        if loc and loc >= start:
+            end = loc
+            break
+    return start, end
+
+
+_CLAUSE_RE = re.compile(r"(?m)^\s*(\d{1,2}\.\d{1,2})\b")
+
+
+def clause_range(text: str) -> str:
+    nums = _CLAUSE_RE.findall(text)
+    if not nums:
+        return ""
+    return nums[0] if nums[0] == nums[-1] else f"{nums[0]}\u2013{nums[-1]}"
 
 
 _LABELS = ("By", "Name", "Title", "Position", "Role", "Email", "E-mail", "Phone", "Tel", "Date", "Signature")

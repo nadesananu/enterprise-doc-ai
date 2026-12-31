@@ -31,6 +31,31 @@ class ChunkRecord:
     hard_spans: list = field(default_factory=list)  # (start, end, label) relative to `text`
     hard_full: list = field(default_factory=list)   # (label, FULL raw block) for blocks overlapping this chunk (local only)
     tokens: list = field(default_factory=list, repr=False)
+    source_file: str = ""       # original file name, e.g. Verizon_Dummy_PDPA_Contract.pdf
+    page_start: int = 0         # PDF page numbers (0 = not a paginated file)
+    page_end: int = 0
+    line_start: int = 0         # line numbers of the extracted text on that page (TXT: real file lines)
+    line_end: int = 0
+    clauses: str = ""           # e.g. "3.3\u20133.6"
+
+    def location(self) -> str:
+        parts = []
+        if self.page_start:
+            parts.append(f"p. {self.page_start}" if self.page_start == self.page_end else f"pp. {self.page_start}\u2013{self.page_end}")
+        if self.line_start:
+            if self.page_start and self.page_start != self.page_end:
+                parts.append(f"line {self.line_start} (p. {self.page_start}) to line {self.line_end} (p. {self.page_end})")
+            elif self.line_end != self.line_start:
+                parts.append(f"lines {self.line_start}\u2013{self.line_end}")
+            else:
+                parts.append(f"line {self.line_start}")
+        if self.clauses:
+            parts.append(("clauses " if "\u2013" in self.clauses else "clause ") + self.clauses)
+        return ", ".join(parts)
+
+    def citation(self) -> str:
+        loc = self.location()
+        return f"{self.source_file or self.doc_id}" + (f", {loc}" if loc else "")
 
     @property
     def embed_text(self) -> str:

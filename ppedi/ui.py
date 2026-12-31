@@ -221,4 +221,5 @@ def role_badge(role: str) -> str:
 
 
 def cite_chips(ids: list[str]) -> str:
-    return "".join(f'<span class="cite">{i}</span>' for i in ids) or '<span class="cite">n/a</span>'
+    import html
+    return "".join(f'<span class="cite">{html.escape(i)}</span>' for i in ids) or '<span class="cite">n/a</span>'
