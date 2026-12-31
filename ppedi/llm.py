@@ -151,11 +151,21 @@ class GroqLLM(BaseLLM):
         self._clients = {}
         for m in self.models:
             kw = dict(model=m, temperature=temperature, api_key=key)
-            if "gpt-oss" in m:
-                kw["model_kwargs"] = {"reasoning_effort": self.reasoning_effort}
-            self._clients[m] = ChatGroq(**kw)
+            self._clients[m] = self._make_client(ChatGroq, kw, self.reasoning_effort if "gpt-oss" in m else None)
         self.last_model: Optional[str] = None
         self.last_meta: dict = {}
+
+    @staticmethod
+    def _make_client(ChatGroq, kw: dict, effort):
+        """Newer langchain-groq wants `reasoning_effort` as its own argument, older ones only accept it inside
+        model_kwargs. Try both, and fall back to no reasoning setting rather than failing to start."""
+        if effort:
+            for extra in ({"reasoning_effort": effort}, {"model_kwargs": {"reasoning_effort": effort}}):
+                try:
+                    return ChatGroq(**kw, **extra)
+                except Exception:
+                    continue
+        return ChatGroq(**kw)
 
     def invoke(self, system, user, **meta):
         last_exc, saw_empty = None, False
