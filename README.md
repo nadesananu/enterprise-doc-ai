@@ -34,7 +34,7 @@ Every answer shows where it comes from: file name, PDF page, line range and clau
 Notes: 7-8B models or larger are recommended (3B models struggle with analysis questions); the client asks for an 8192-token context (`OLLAMA_NUM_CTX` to change) because Ollama's small default silently truncates the retrieved context. Free-text server URLs are disabled in the deployed UI (`PPEDI_ALLOW_CUSTOM_OLLAMA_URL=1` enables them) so visitors cannot make your app call arbitrary addresses.
 
 ## Test cases
-`testcases/` holds 16 questions about the Verizon sample contract with expected answers (`verizon_contract_testcases.md` / `.json`), a grading prompt (`PROMPT_grade_all_cases.md`) and a single-case judge template (`judge_prompt.md`). `python scripts/run_testcases.py [--provider groq --judge]` runs them all and writes `results/testcase_results.csv`.
+`testcases/` holds 16 questions about the Verizon sample contract (`verizon_contract_testcases.*`) and 17 about the five vendor contracts (`procurement_testcases.*`: roles, section-level access, cross-document questions) with expected answers (`verizon_contract_testcases.md` / `.json`), a grading prompt (`PROMPT_grade_all_cases.md`) and a single-case judge template (`judge_prompt.md`). `python scripts/run_testcases.py [--provider groq --judge]` runs them all and writes `results/testcase_results.csv`.
 
 ## Layout
 | Path | Purpose |
@@ -55,13 +55,19 @@ Notes: 7-8B models or larger are recommended (3B models struggle with analysis q
 The control panel (question, role, scope, settings, upload) sits on the **right** by default. Set `PPEDI_PANEL_SIDE=left` (environment variable, or a line `PPEDI_PANEL_SIDE = "left"` in Streamlit Secrets) to move it back to the left sidebar.
 
 ## Roles
-| Role | Can search | Sees real values for |
-|---|---|---|
-| Admin | all categories | person, email, phone, IP, org |
-| Compliance_Officer | contracts, hr_records, general | person, email, phone, IP, org |
-| HR_Manager | hr_records, general | person, email, phone |
-| Sales_Ops | contracts, sales, general | nothing (placeholders) |
-| Regular_Staff | general | nothing (placeholders) |
+| Role | Documents (by category) | Vendor-contract sections | Real values restored in answers | May open on screen (View redacted source) |
+|---|---|---|---|---|
+| Admin | all | all | person, e-mail, phone, IP, org | everything |
+| Compliance_Officer | contracts, hr_records, general, procurement | general + personnel | all types | NRIC, passport, employee ID, DOB |
+| HR_Manager | hr_records, general, procurement | general + personnel | person, e-mail, phone | NRIC, passport, employee ID, DOB |
+| Finance_Procurement | contracts, sales, general, procurement | general + prices / invoices / terms | person, e-mail, phone, org | bank details, UEN |
+| IT_Security | general, procurement | general + technical records | e-mail, IP, org | credential references |
+| Sales_Ops | contracts, sales, general, procurement | general only | nothing (placeholders) | nothing |
+| Regular_Staff | general, procurement | general only | nothing (placeholders) | nothing |
+
+**Vendor contracts (`procurement` category)** are split into sections before indexing and every chunk carries an access group
+(`general`, `procurement`, `hr`, `it_security`), so a role can only retrieve the sections it may read. The purchase-order line on the cover
+page is split out as restricted. Questions that clearly ask for restricted data (price, budget, NRIC, router IP ...) are refused up front with the reason.
 
 Edit `ppedi/config.py` to change any of this.
 

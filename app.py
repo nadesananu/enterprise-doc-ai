@@ -34,7 +34,7 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.13.2"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.14.0"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
@@ -148,6 +148,11 @@ with panel_ctx:
         mode = st.selectbox("Retrieval mode", ["hybrid_rerank", "hybrid", "bm25", "vector"])
         top_k = st.slider("Top-K chunks", 3, 10, 5)
         llm_kwargs = {}
+        if provider == "groq":
+            _gopts = [m.strip() for m in _setting("GROQ_MODELS", "openai/gpt-oss-120b,openai/gpt-oss-20b").split(",") if m.strip()]
+            _gm = st.selectbox("Groq model", _gopts, help="Models are tried in this order if one fails or returns nothing. "
+                               "Set GROQ_MODELS in Secrets (comma-separated) to change the list.")
+            llm_kwargs = {"models": [_gm] + [m for m in _gopts if m != _gm]}
         if provider == "ollama":
             _base = _setting("OLLAMA_BASE_URL", "http://localhost:11434")
             if _setting("PPEDI_ALLOW_CUSTOM_OLLAMA_URL", "0") == "1":   # off by default: a public app must not call arbitrary URLs
@@ -253,7 +258,7 @@ with main_col:
             c4.metric("Hard-redacted blocks", sum(v for k, v in a.pii_counts.items() if k.startswith("REDACTED")))
             if role in ROLE_VIEW_REDACTED and a.redacted_available:
                 best = any(r["matches_question"] for r in a.redacted_available)
-                with st.expander("View redacted source (Admin only)", expanded=best):
+                with st.expander("View redacted source (permitted roles only)", expanded=best):
                     st.caption("Shown on this screen only. Never sent to the AI. Every view is recorded in the audit log "
                                "(who, which chunk, which type - not the content).")
                     if st.session_state.get("rv_error"):
@@ -284,6 +289,9 @@ with main_col:
                         if x["heading"]:
                             st.caption(x["heading"])
                         st.text(x["excerpt"])
+            if a.model_meta:
+                with st.expander("Model diagnostics"):
+                    st.json(a.model_meta)
             with st.expander("What was sent to the LLM (sanitized)"):
                 st.code(a.sent_to_llm, language="text")
             with st.expander("Retrieved chunks and ranking signals"):
