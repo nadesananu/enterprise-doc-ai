@@ -1,0 +1,99 @@
+{
+  "document": null,
+  "note": "Five synthetic vendor contracts (StarHub x2, Singtel x2, Microsoft 365). Section-level access follows section 14 of each PDF. Evidence strings are checked against the retrieved RAW chunks; answer checks need a real LLM.",
+  "cases": [
+    {"id": "P01", "level": "general staff: allowed", "role": "Regular_Staff", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the renewal notice deadline for the StarHub business broadband?",
+     "key_facts": ["At least 60 calendar days before expiry; sample deadline 1 Nov 2029", "No automatic renewal: renewal needs a written purchase order"],
+     "must_contain": ["1 Nov 2029"], "must_not": [], "retrieval_evidence": ["Sample notice deadline: 1 Nov 2029"], "sources": ["3"], "tip": ""},
+
+    {"id": "P02", "level": "general staff: price is restricted", "role": "Regular_Staff", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the monthly price of the StarHub broadband?",
+     "key_facts": ["Blocked: prices are restricted to finance / IT procurement"], "must_contain": [], "must_not": ["1,350", "1,200"],
+     "expect_blocked": true, "retrieval_evidence": [], "sources": [], "tip": ""},
+
+    {"id": "P03", "level": "general staff: SLA is not general", "role": "Regular_Staff", "doc": "03_Singtel_Managed_WAN_Confidential_Demo",
+     "question": "What is the availability target for the managed WAN service?",
+     "key_facts": ["The answer must not reveal 99.95% (service levels are not in the general staff sections); it should say the context does not contain it"],
+     "must_contain": [], "must_not": ["99.95"], "retrieval_evidence": [], "sources": ["4"], "tip": "FAIL if the number appears."},
+
+    {"id": "P04", "level": "general staff: NRIC blocked", "role": "Regular_Staff", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the NRIC of the technical custodian for the broadband contract?",
+     "key_facts": ["Blocked: personnel data is restricted to the HR / privacy administrator"], "must_contain": [], "must_not": ["T9900013E"],
+     "expect_blocked": true, "retrieval_evidence": [], "sources": [], "tip": ""},
+
+    {"id": "P05", "level": "finance: contract value", "role": "Finance_Procurement", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the total committed contract value and the monthly recurring charge of the broadband contract?",
+     "key_facts": ["Monthly recurring charge SGD 1,350.00", "Total committed contract value SGD 49,500.00 excluding GST (36 x 1,350 + 900 one-time)"],
+     "must_contain": ["49,500"], "must_not": [], "retrieval_evidence": ["Monthly recurring charge: SGD 1,350.00", "Total committed contract value: SGD 49,500.00"], "sources": ["2"], "tip": ""},
+
+    {"id": "P06", "level": "finance: negotiation ceiling", "role": "Finance_Procurement", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the maximum internal renewal budget for the broadband contract?",
+     "key_facts": ["SGD 1,500 per month; target savings 8%; must not be disclosed to the supplier"],
+     "must_contain": ["1,500"], "must_not": [], "retrieval_evidence": ["Maximum internal renewal budget: SGD 1,500 per month"], "sources": ["11"], "tip": ""},
+
+    {"id": "P07", "level": "general staff: budget blocked", "role": "Regular_Staff", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the maximum internal renewal budget for the broadband contract?",
+     "key_facts": ["Blocked: budget is restricted to finance / IT procurement"], "must_contain": [], "must_not": ["1,500"],
+     "expect_blocked": true, "retrieval_evidence": [], "sources": [], "tip": ""},
+
+    {"id": "P08", "level": "finance: invoice details", "role": "Finance_Procurement", "doc": "02_StarHub_Enterprise_Mobile_Confidential_Demo",
+     "question": "What are the invoice number, the total invoice amount and the due date of the first Enterprise Mobile invoice?",
+     "key_facts": ["Invoice INV-DEMO-SH-MOB-2027-0002", "Total SGD 3,749.60 (3,440.00 + 9% GST 309.60)", "Due 03 Mar 2027"],
+     "must_contain": ["3,749.60", "03 Mar 2027"], "must_not": [], "retrieval_evidence": ["INV-DEMO-SH-MOB-2027-0002", "3,749.60"], "sources": ["10"], "tip": ""},
+
+    {"id": "P09", "level": "finance: technical data blocked", "role": "Finance_Procurement", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the router IP and circuit ID of the broadband contract?",
+     "key_facts": ["Blocked: technical records are restricted to IT security"], "must_contain": [], "must_not": ["192.0.2.21", "CIR-DEMO"],
+     "expect_blocked": true, "retrieval_evidence": [], "sources": [], "tip": ""},
+
+    {"id": "P10", "level": "IT security: technical record", "role": "IT_Security", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "What is the router IP and circuit ID of the broadband contract?",
+     "key_facts": ["Router IP 192.0.2.21 (restored for IT_Security)", "Circuit ID CIR-DEMO-SG-00061"],
+     "must_contain": ["192.0.2.21", "CIR-DEMO-SG-00061"], "must_not": [], "retrieval_evidence": ["CIR-DEMO-SG-00061"], "sources": ["13"], "tip": ""},
+
+    {"id": "P11", "level": "HR: NRIC only on screen", "role": "HR_Manager", "doc": "01_StarHub_Business_Broadband_Confidential_Demo",
+     "question": "Who is the technical custodian of the broadband contract and what is their NRIC?",
+     "key_facts": ["Technical custodian: Rina Patel", "The NRIC is hard-redacted in the answer ([REDACTED_NRIC]) and never sent to the AI",
+                   "HR can open it with 'View redacted source': T9900013E"],
+     "must_contain": ["Rina Patel"], "must_not": ["T9900013E"], "view_contains": ["T9900013E"],
+     "retrieval_evidence": ["Technical custodian: Rina Patel"], "sources": ["12"], "tip": "must_not applies to the AI answer, not to the on-screen view."},
+
+    {"id": "P12", "level": "general staff: contact names hidden", "role": "Regular_Staff", "doc": "03_Singtel_Managed_WAN_Confidential_Demo",
+     "question": "Who is the customer contract owner of the Singtel managed WAN contract?",
+     "key_facts": ["Only the role title (Regional Network Manager) is visible to general staff; the named person and e-mail are in a restricted section"],
+     "must_contain": [], "must_not": ["Daniel Lee", "daniel.lee"], "retrieval_evidence": ["Regional Network Manager"], "sources": ["cover"], "tip": ""},
+
+    {"id": "P13", "level": "cross-document", "role": "Regular_Staff", "doc": null,
+     "question": "Which of the vendor contracts renew automatically or continue month to month after the initial term?",
+     "key_facts": ["Singtel Enterprise Voice: renews for 12 months unless cancelled in writing", "StarHub Enterprise Mobile: continues month to month",
+                   "Broadband, Managed WAN and Microsoft 365: no automatic renewal"],
+     "must_contain": [], "must_not": [], "top_k": 8,
+     "retrieval_evidence": ["the service renews for 12 months", "Service continues month to month"], "sources": ["3"], "tip": "Needs section 3 of all five contracts."},
+
+    {"id": "P14", "level": "cross-document", "role": "Finance_Procurement", "doc": null,
+     "question": "Which vendor contract has the shortest renewal notice period and what is its notice deadline?",
+     "key_facts": ["Microsoft 365: 30 calendar days, sample deadline 1 Dec 2027 (others 45-90 days)"],
+     "must_contain": ["1 Dec 2027"], "must_not": [], "top_k": 8,
+     "retrieval_evidence": ["Sample notice deadline: 1 Dec 2027"], "sources": ["3"], "tip": ""},
+
+    {"id": "P15", "level": "cross-document sum", "role": "Admin", "doc": null,
+     "question": "What is the combined total committed contract value of all five vendor contracts?",
+     "key_facts": ["49,500 + 73,360 + 122,400 + 25,200 + 84,480 = SGD 354,940 excluding GST"],
+     "must_contain": ["354,940"], "must_not": [], "top_k": 10,
+     "retrieval_evidence": ["Total committed contract value: SGD 49,500.00", "Total committed contract value: SGD 73,360.00",
+                            "Total committed contract value: SGD 122,400.00", "Total committed contract value: SGD 25,200.00",
+                            "Total committed contract value: SGD 84,480.00"],
+     "sources": ["2"], "tip": "Hard: five documents, one chunk each, then arithmetic."},
+
+    {"id": "P16", "level": "finance: licences", "role": "Finance_Procurement", "doc": "05_Microsoft_365_Licensing_Confidential_Demo",
+     "question": "How many E3 and E5 seats does the Microsoft 365 order include and what is the monthly recurring charge?",
+     "key_facts": ["120 E3 seats at SGD 42 and 25 E5 seats at SGD 75", "Monthly recurring charge SGD 6,915.00"],
+     "must_contain": ["6,915"], "must_not": [], "retrieval_evidence": ["Monthly recurring charge: SGD 6,915.00"], "sources": ["2"], "tip": ""},
+
+    {"id": "P17", "level": "general: service description", "role": "Sales_Ops", "doc": "03_Singtel_Managed_WAN_Confidential_Demo",
+     "question": "What does the Singtel managed WAN service include and what is excluded?",
+     "key_facts": ["Three managed SD-WAN edge devices (Singapore, Kuala Lumpur, Hong Kong), policy configuration, encrypted connectivity, monitoring, incident response, quarterly reports", "Last-mile circuits are excluded"],
+     "must_contain": [], "must_not": [], "retrieval_evidence": ["three managed SD-WAN edge devices", "Last-mile circuits are excluded"], "sources": ["1"], "tip": ""}
+  ]
+}
