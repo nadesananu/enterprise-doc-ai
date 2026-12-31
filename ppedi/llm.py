@@ -134,11 +134,17 @@ class GroqLLM(BaseLLM):
 
     def __init__(self, models: Optional[list[str]] = None, api_key: Optional[str] = None, temperature: float = 0.0,
                  reasoning_effort: Optional[str] = None):
-        from langchain_groq import ChatGroq
+        try:
+            from langchain_groq import ChatGroq
+        except ImportError as exc:
+            raise RuntimeError("The package 'langchain-groq' is not installed. Run:  pip install langchain-groq  "
+                               "(Streamlit Cloud: add 'langchain-groq' to requirements.txt and reboot).") from exc
 
-        key = api_key or get_secret("GROQ_API_KEY")
+        key = api_key or get_secret("GROQ_API_KEY", ask=False)
         if not key:
-            raise RuntimeError("GROQ_API_KEY not set (Colab: add it under the key icon > Secrets)")
+            raise RuntimeError("GROQ_API_KEY is not set. Local: run  $env:GROQ_API_KEY = \"gsk_...\"  in the SAME PowerShell window before "
+                               "starting the app. Streamlit Cloud: add GROQ_API_KEY under Settings > Secrets, then reboot. "
+                               "Colab: key icon > Secrets.")
         self.models = models or list(DEFAULT_GROQ_MODELS)
         self.name = "groq:" + self.models[0]
         self.reasoning_effort = reasoning_effort or os.environ.get("GROQ_REASONING_EFFORT") or "low"
