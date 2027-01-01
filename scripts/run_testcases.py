@@ -66,7 +66,7 @@ def main() -> int:
     ap.add_argument("--cases", default=str(ROOT / "testcases" / "verizon_contract_testcases.json"))
     args = ap.parse_args()
 
-    data = json.loads(Path(args.cases).read_text())
+    data = json.loads(Path(args.cases).read_text(encoding="utf-8"))
     if args.only:
         wanted = {x.strip() for x in args.only.split(",")}
         data["cases"] = [c for c in data["cases"] if c["id"] in wanted]
@@ -74,7 +74,7 @@ def main() -> int:
     s = Session(workdir=tempfile.mkdtemp(), llm=make_llm(args.provider, **llm_kw))
     s.limiter = RateLimiter(max_calls=10**9)
     s.load_samples(ROOT / "data" / "samples")
-    judge_tpl = (ROOT / "testcases" / "judge_prompt.md").read_text()
+    judge_tpl = (ROOT / "testcases" / "judge_prompt.md").read_text(encoding="utf-8")
     judge_llm = None
     if args.judge:
         jp = args.judge_provider or args.provider
@@ -125,9 +125,9 @@ def main() -> int:
             lines += ["**Notes:** " + " | ".join(e["notes"]), ""]
         lines += ["**Sources:** " + ("; ".join(e["sources"]) or "none"), "", "**Expected:**"] + [f"- {k}" for k in e["expected"]]
         lines += ["", f"**Automatic checks:** {checks}", "", "---", ""]
-    (out / "testcase_report.md").write_text("\n".join(lines))
+    (out / "testcase_report.md").write_text("\n".join(lines), encoding="utf-8")
     cols = list(rows[0])
-    with open(out / "testcase_results.csv", "w", newline="") as fh:
+    with open(out / "testcase_results.csv", "w", newline="", encoding="utf-8-sig") as fh:   # utf-8-sig: Excel opens it correctly
         w = csv.DictWriter(fh, fieldnames=cols)
         w.writeheader()
         w.writerows(rows)
