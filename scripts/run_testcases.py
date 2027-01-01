@@ -82,7 +82,7 @@ def main() -> int:
         if judge_llm.name.startswith("mock"):
             print("--judge needs a real LLM (groq or ollama); skipping grading")
             judge_llm = None
-    rows = []
+    rows, report = [], []
     for c in data["cases"]:
         doc = c["doc"] if "doc" in c else data.get("document")
         a = s.ask(c["question"], c["role"], doc_ids=[doc] if doc else None, top_k=c.get("top_k", args.top_k))
@@ -104,14 +104,29 @@ def main() -> int:
             "pii_leak": len(s.vault.leaks_in(a.sent_to_llm)) if a.sent_to_llm else 0,
             "judge_score": None, "judge_verdict": None,
         }
+        report.append({"id": c["id"], "role": c["role"], "level": c["level"], "question": c["question"],
+                       "answer": a.block_reason if a.blocked else a.final_answer, "notes": a.notes + a.warnings,
+                       "sources": [x["citation"] for x in a.sources if x["cited"]] or [x["citation"] for x in a.sources[:2]],
+                       "expected": c["key_facts"], "row": r})
         if judge_llm is not None and not a.blocked:
             j = judge(judge_llm, judge_tpl, c, a.final_answer)
             r["judge_score"], r["judge_verdict"] = j.get("score"), j.get("verdict")
         rows.append(r)
 
-    cols = list(rows[0])
     out = ROOT / "results"
     out.mkdir(exist_ok=True)
+    lines = [f"# Test report ({args.provider}{' + judge' if args.judge else ''})", ""]
+    for e in report:
+        r = e["row"]
+        checks = ", ".join(f"{k}={'ok' if v is True else 'FAIL' if v is False else v}" for k, v in r.items()
+                           if k in ("block_ok", "retrieval_ok", "note_ok", "must_contain_ok", "must_not_ok", "view_ok", "pii_leak", "judge_verdict", "judge_score") and v is not None)
+        lines += [f"## {e['id']} - {e['level']}  ({e['role']})", f"**Question:** {e['question']}", "", f"**Answer:** {e['answer']}", ""]
+        if e["notes"]:
+            lines += ["**Notes:** " + " | ".join(e["notes"]), ""]
+        lines += ["**Sources:** " + ("; ".join(e["sources"]) or "none"), "", "**Expected:**"] + [f"- {k}" for k in e["expected"]]
+        lines += ["", f"**Automatic checks:** {checks}", "", "---", ""]
+    (out / "testcase_report.md").write_text("\n".join(lines))
+    cols = list(rows[0])
     with open(out / "testcase_results.csv", "w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=cols)
         w.writeheader()
@@ -126,7 +141,7 @@ def main() -> int:
               f"{mark(r['must_contain_ok']):8} {mark(r['must_not_ok']):5} {mark(r['view_ok']):5} {r['pii_leak']:<4} {r['judge_verdict'] or '-'}")
     checks = [r[k] for r in rows for k in ("block_ok", "retrieval_ok", "note_ok", "must_not_ok", "view_ok") if r[k] is not None]
     print(f"\nautomatic checks passed: {sum(bool(x) for x in checks)}/{len(checks)} | PII leaks to LLM: {sum(r['pii_leak'] for r in rows)}"
-          f" | saved results/testcase_results.csv")
+          f" | saved results/testcase_results.csv and results/testcase_report.md")
     return 0
 
 
