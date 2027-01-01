@@ -41,6 +41,15 @@ SYNONYMS = [
     (re.compile(r"unilateral|without (?:\w+ )?(?:agree|agreeing|approv|consent|permission|telling|notice)|change[sd]? .* without|move .* data", re.I),
      ["Verizon may amend the terms of this Agreement or any Schedule at any time by posting", "will not transfer Personal Data outside Singapore except",
       "30 days notice before adding or replacing a sub-processor"]),
+    # everyday words -> the contract's own terms (the vendor table says "Sub-processor ... Call transcription")
+    (re.compile(r"\bvendors?\b|supplier|subcontract|third[- ]part|outsourc", re.I),
+     ["Sub-processor Service Location Schedule 3 sub-processors and transfer locations",
+      "authorises Verizon to engage the sub-processors listed in Schedule 3 remains liable for their acts and omissions"]),
+    (re.compile(r"transcri(?:b|pt)", re.I),
+     ["Call transcription sub-processor United States Schedule 3"]),
+    (re.compile(r"\b(?:US|USA|U\.S\.|United States|abroad|overseas|cross-border|outside Singapore|offshore)\b|\bIreland\b", re.I),
+     ["Verizon will not transfer Personal Data outside Singapore except to the locations listed in Schedule 3",
+      "Schedule 3 sub-processors and transfer locations Singapore United States Ireland"]),
     (re.compile(r"\bconsent|permission|authori[sz]", re.I), ["Customer warrants obtained all consents and notifications recording"]),
     (re.compile(r"\bterminat", re.I), "termination early termination fee notice"),
 ]
@@ -75,8 +84,10 @@ def rewrite_query(query: str) -> list[str]:
 
 
 def is_broad_query(query: str) -> bool:
-    """Checklist-style questions (e.g. 'main risks') whose evidence is spread over many clauses."""
-    return any(isinstance(extra, list) and len(extra) >= 4 and rx.search(query) for rx, extra in SYNONYMS)
+    """Questions whose evidence is spread over many clauses: checklist-style ('main risks') or touching two or more
+    topics at once (e.g. a vendor transfer AND liability)."""
+    topics = [extra for rx, extra in SYNONYMS if isinstance(extra, list) and rx.search(query)]
+    return any(len(extra) >= 4 for extra in topics) or len(topics) >= 2
 
 
 # ----------------------------------------------------------------------------- BM25 / RRF
