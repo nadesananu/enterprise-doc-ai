@@ -34,13 +34,15 @@ if _stale:
                "then **Reboot app**. Easiest: unzip the latest zip and drag the whole `ppedi` folder into GitHub.")
     st.stop()
 
-APP_NEEDS_PPEDI = "1.15.0"   # version of the ppedi/ package this app.py was written for
+APP_NEEDS_PPEDI = "1.16.0"   # version of the ppedi/ package this app.py was written for
 
 try:
     from ppedi import CATEGORIES, ROLES, Session, __version__, make_llm, make_reranker
     from ppedi.llm import ollama_models
     from ppedi.config import ROLE_VIEW_REDACTED
     from ppedi.evaluation import run_eval, summarize
+    from ppedi.testsuite import SUITES, load_suite, report_markdown, rows_csv, run_suite
+    from ppedi.testsuite import summary as suite_summary
     from ppedi.ui import (cite_chips, empty_state, header, inject_css, page_icon, panel_brand, role_badge,
                       set_logo_style)
 except ImportError as _exc:  # a file in ppedi/ is older than app.py: say so plainly instead of a redacted traceback
@@ -260,7 +262,10 @@ with header_slot:
                       "No GROQ_API_KEY was found: add it under Settings > Secrets (top of the file, straight quotes), reboot, "
                       "then choose **groq** under Model and retrieval."))
 with main_col:
-    tab_ans, tab_eval, tab_audit, tab_docs = st.tabs(["Answer", "Evaluation", "Audit log", "Documents"])
+    _tests_on = _setting("PPEDI_ENABLE_TESTS", "0") == "1"      # test tab is hidden unless you switch it on in Secrets
+    _tabs = st.tabs(["Answer", "Evaluation", "Audit log", "Documents"] + (["Test suite"] if _tests_on else []))
+    tab_ans, tab_eval, tab_audit, tab_docs = _tabs[:4]
+    tab_tests = _tabs[4] if _tests_on else None
 
     with tab_ans:
         a = st.session_state.get("last")
@@ -350,3 +355,51 @@ with main_col:
 
     with tab_docs:
         st.dataframe(pd.DataFrame(sess.documents()), use_container_width=True)
+
+    if tab_tests is not None:
+        with tab_tests:
+            _root = Path(__file__).resolve().parent
+            st.caption("Runs the ready-made questions as their roles, using the model chosen in the panel. Each case is one model call "
+                       "(two if grading is on), so pick a few at a time on a free Groq plan.")
+            _names = {"vendor": "Vendor contracts (StarHub, Singtel, Microsoft 365) - 17 cases",
+                      "verizon": "Verizon contract - 16 cases"}
+            _suite = st.selectbox("Suite", list(SUITES), format_func=lambda k: _names.get(k, k))
+            _data = load_suite(_root / "testcases" / SUITES[_suite])
+            _ids = [c["id"] for c in _data["cases"]]
+            _chosen = st.multiselect("Cases to run", _ids, default=_ids)
+            _grade = st.checkbox("Also grade the answers with the same model (PASS / PARTIAL / FAIL)", value=False)
+            if sess.llm.name.startswith("mock"):
+                st.info("The offline mock model is selected: only the automatic checks (search, blocking, redaction, no leaks) are meaningful. "
+                        "Choose groq under Model and retrieval for real answers.")
+            if st.button("Run test suite", type="primary") and _chosen:
+                _data["cases"] = [c for c in _data["cases"] if c["id"] in _chosen]
+                _bar = st.progress(0.0, text="Starting ...")
+                _tpl = (_root / "testcases" / "judge_prompt.md").read_text(encoding="utf-8")
+                _judge = sess.llm if (_grade and not sess.llm.name.startswith("mock")) else None
+                try:
+                    _rows, _report = run_suite(sess, _data, 6, _judge, _tpl,
+                                               progress=lambda i, n, m: _bar.progress(min(i / max(n, 1), 1.0), text=m))
+                    st.session_state["suite_result"] = (_rows, _report, f"Test report ({sess.llm.name}{' + judge' if _judge else ''})")
+                except Exception as exc:
+                    st.error(f"The run stopped: {type(exc).__name__}: {exc}. Results so far were not kept - try fewer cases.")
+                _bar.empty()
+            if st.session_state.get("suite_result"):
+                _rows, _report, _title = st.session_state["suite_result"]
+                _sm = suite_summary(_rows)
+                _m1, _m2, _m3 = st.columns(3)
+                _m1.metric("Automatic checks passed", f"{_sm['automatic_passed']}/{_sm['automatic_total']}")
+                _m2.metric("Personal data sent to the model", _sm["pii_leaks"])
+                _m3.metric("Average grade (0-5)", _sm["judge_avg"] if _sm["judge_avg"] is not None else "not graded")
+                _df = pd.DataFrame(_rows).drop(columns=["blocked"], errors="ignore")
+                st.dataframe(_df, use_container_width=True)
+                _d1, _d2 = st.columns(2)
+                _d1.download_button("Download report (.md)", report_markdown(_report, _title).encode("utf-8"),
+                                    file_name="testcase_report.md", mime="text/markdown")
+                _d2.download_button("Download table (.csv)", rows_csv(_rows).encode("utf-8-sig"),
+                                    file_name="testcase_results.csv", mime="text/csv")
+                for _e in _report:
+                    with st.expander(f"{_e['id']} - {_e['level']} ({_e['role']})"):
+                        st.markdown(f"**Question:** {_e['question']}")
+                        st.markdown(f"**Answer:** {_e['answer']}")
+                        st.caption("Sources: " + ("; ".join(_e["sources"]) or "none"))
+                        st.caption("Expected: " + " | ".join(_e["expected"]))

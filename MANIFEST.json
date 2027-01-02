@@ -1,5 +1,5 @@
 {
- "ppedi/__init__.py": "a236778fcd0a4dc916175fdd56a3ba4f02cac6c9b37d0fd7ef20a65243a008bb",
+ "ppedi/__init__.py": "c3cff93470a87cda319761bac8ae07d3acdb833ea40a4c3e8ef7bacb298b86b2",
  "ppedi/audit.py": "60b59c2701038504d95e29af6c98b7656eb9a88c9d98a84c1de495ffaa939535",
  "ppedi/chunking.py": "ea472ca15bc2620a90d9c9c2cc7a956dfdb35d98d3e6b3f04a48d6d0ee626263",
  "ppedi/config.py": "be627490b6e006420b52908f87ebea45b1df22ccc95827a9d95218b4a18ba258",
@@ -10,5 +10,6 @@
  "ppedi/privacy.py": "345faea2fc5013fb5af518af951e033cf6169321077f5f22bc1dfdc9ca575ea0",
  "ppedi/retrieval.py": "f8044e6715020cb830827e57a482348c2c7da60c219f384a0b529b80a691274e",
  "ppedi/store.py": "9e3cabf87e7572a4c9d01278d3fd028a6c6aebf931f1265168afd1f050627271",
+ "ppedi/testsuite.py": "5747f458bf7ca2d5de9d720f74aac599ebec119a1e69c10fc683c47ea2514710",
  "ppedi/ui.py": "b55acc6d35cee37d034345c3bfc393983983ca6fe495235afb13e39753075b43"
 }
