@@ -33,6 +33,13 @@ Every answer shows where it comes from: file name, PDF page, line range and clau
 3. **Your own server:** run Ollama there, put it behind HTTPS and authentication, and set `OLLAMA_BASE_URL`.
 Notes: 7-8B models or larger are recommended (3B models struggle with analysis questions); the client asks for an 8192-token context (`OLLAMA_NUM_CTX` to change) because Ollama's small default silently truncates the retrieved context. Free-text server URLs are disabled in the deployed UI (`PPEDI_ALLOW_CUSTOM_OLLAMA_URL=1` enables them) so visitors cannot make your app call arbitrary addresses.
 
+## Verifying what the cloud model receives
+* In the app: **What was sent to the LLM (sanitized)** under each answer shows the exact prompt.
+* `python scripts/scan_prompt_leaks.py [--show-sample] [--docs my.pdf:contracts]` asks hundreds of questions as every role, captures the prompts and scans them
+  with its own, independent detectors (e-mail, phone, NRIC, IP, UEN, bank, passport, names, file names). Exit code 1 means a leak.
+* `PPEDI_WIRE_LOG=1` makes the Groq client append every request (exactly as handed to the client) to `results/wire_log.jsonl`.
+* Masking covers identifiers, not business figures: prices, budgets and dates are sent to Groq. Use Ollama to keep those in-house.
+
 ## Test cases
 `testcases/` holds 16 questions about the Verizon sample contract (`verizon_contract_testcases.*`) and 17 about the five vendor contracts (`procurement_testcases.*`: roles, section-level access, cross-document questions) with expected answers (`verizon_contract_testcases.md` / `.json`), a grading prompt (`PROMPT_grade_all_cases.md`) and a single-case judge template (`judge_prompt.md`). `python scripts/run_testcases.py [--provider groq --judge]` runs them all and writes `results/testcase_results.csv`.
 
