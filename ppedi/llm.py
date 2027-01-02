@@ -25,14 +25,23 @@ Rules:
    instead of guessing.
 6. If the exact answer is missing but the CONTEXT has a closely related fact (for example a notice contact when
    asked for a billing contact), you may mention it, clearly labelled as related and not as the answer.
-7. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
+7. Every passage belongs to a document (DOC1, DOC2 ...; see the DOCUMENTS list). If the question names or describes one
+   document (for example "the broadband contract"), answer ONLY from that document. If the question does not say which
+   document and several documents contain the same kind of fact, list the answer for each document, naming it.
+8. Name documents by their title, never by the labels DOC1, DOC2 ... (those labels may appear only inside [DOC1#chunk-3] citations).
+9. Give the direct answer first, then add the one or two conditions from the same passage that change it
+   (for example a notice period, an exclusion, or 'excluding GST').
+10. If the CONTEXT does not answer the question, say: "The retrieved context does not contain this
    information (the context may be incomplete)". Do NOT claim the document itself lacks it."""
 
 
-def build_user_prompt(question: str, items: list[tuple[str, str, str]]) -> str:
-    """items = (chunk_id, heading, sanitized_text)"""
+def build_user_prompt(question: str, items: list[tuple[str, str, str]], docs: dict | None = None) -> str:
+    """items = (chunk_id, heading, sanitized_text); docs = {DOC1: 'Business Fibre Broadband Service Agreement', ...}"""
     ctx = "\n\n".join(f"[{cid}] ({head or 'no heading'})\n{txt}" for cid, head, txt in items)
-    return f"CONTEXT:\n{ctx}\n\nQUESTION: {question}\n\nANSWER (with [chunk-id] citations):"
+    legend = ""
+    if docs:
+        legend = "DOCUMENTS (what each DOC label is):\n" + "\n".join(f"{k} = {v}" for k, v in docs.items()) + "\n\n"
+    return f"{legend}CONTEXT:\n{ctx}\n\nQUESTION: {question}\n\nANSWER (with [chunk-id] citations):"
 
 
 WANT = (("EMAIL", re.compile(r"e-?mail", re.I), "email address"),

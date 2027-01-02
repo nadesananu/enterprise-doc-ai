@@ -106,6 +106,7 @@ class Session:
                                     line_start=loc[0][1] if loc else 0, line_end=loc[1][1] if loc else 0,
                                     clauses=clause_range(ch.text) if not count_blank else "", group=group or ""))
         self.store.add_document(doc_id, doc_id, category, recs, is_sample=is_sample)
+        self.store.docs[doc_id]["display_title"] = self._display_title(text, doc_id)
         self.registry.add(doc_id, doc_id, category, len(recs), is_sample)
         self.audit.append("Document uploaded", actor_role,
                           {"doc_id": doc_id, "category": category, "chunks": len(recs), "sample": is_sample,
@@ -219,7 +220,13 @@ class Session:
 
         # 6. LLM on sanitized text ONLY ----------------------------------------------------------
         t3 = time.perf_counter()
-        user_prompt = build_user_prompt(qs.text, items)
+        legend = {}
+        for c in res.chunks:
+            alias = self._label(c.record).split("#")[0]
+            if alias not in legend:
+                title = self.store.docs.get(c.record.doc_id, {}).get("display_title") or "document"
+                legend[alias] = self.sanitizer.sanitize(title, self.vault).text
+        user_prompt = build_user_prompt(qs.text, items, legend)
         ans.sent_to_llm = user_prompt
         ans.sanitized_answer = self.llm.invoke(SYSTEM_PROMPT, user_prompt, question=qs.text, context=ctx_pairs)
         if not (ans.sanitized_answer or "").strip():   # some models return only hidden reasoning / nothing: retry once
@@ -248,6 +255,12 @@ class Session:
 
         ans.redacted_available = self._redacted_available(question, res.chunks, role)
         ans.sanitized_answer = self._unalias(ans.sanitized_answer)   # DOC1#chunk-3 -> real chunk id
+        ans.sanitized_answer, fixed = self._fix_citations(ans.sanitized_answer, res.chunks, san_texts)
+        if fixed:
+            ans.model_meta["citations_corrected"] = fixed
+        rnote = self._restricted_note(question, role, doc_ids, ans.sanitized_answer)
+        if rnote:
+            ans.notes.append(rnote)
         note = self._redaction_note(question, res.chunks, ans.sanitized_answer)
         if note:
             if role in ROLE_VIEW_REDACTED:
@@ -261,7 +274,7 @@ class Session:
         ids = {c.record.chunk_id for c in res.chunks}
         ans.cited = [i for i in dict.fromkeys(re.findall(r"[\w.\-]+#chunk-\d+", ans.sanitized_answer)) if i in ids]
         ans.sources = self._build_sources(res.chunks, san_texts, ans.cited, allowed)
-        ans.final_answer = self._humanize_citations(ans.final_answer)
+        ans.final_answer = self._humanize_doc_labels(self._humanize_citations(ans.final_answer))
 
         # 8. audit ---------------------------------------------------------------------------------
         ans.timings["total_s"] = time.perf_counter() - t0
@@ -273,6 +286,19 @@ class Session:
     # ------------------------------------------------------------------ helpers
     def _sanitize_record(self, rec: ChunkRecord):
         return self.sanitizer.sanitize(rec.text, self.vault, hard_spans=rec.hard_spans)
+
+    _BANNER = re.compile(r"(?i)dummy document|synthetic contract|demo only|fictional terms|^\s*page\s+\d+|confidential - sample")
+    _SCOPE_COMMON = {"business", "enterprise", "managed", "services", "service", "licensing", "confidential"}
+
+    @classmethod
+    def _display_title(cls, text: str, fallback: str) -> str:
+        """A readable title taken from the document itself (file names may contain names, so prompts never use them)."""
+        for line in text.splitlines()[:14]:
+            line = re.sub(r"\s+", " ", line).strip()
+            if (8 <= len(line) <= 110 and len(line.split()) >= 3 and not cls._BANNER.search(line)
+                    and not re.fullmatch(r"[\W\d_]+", line)):
+                return line
+        return fallback
 
     _SCOPE_STOP = {"confidential", "demo", "dummy", "contract", "agreement", "pdpa", "records", "record", "txt", "pdf", "the"}
 
@@ -292,7 +318,19 @@ class Session:
         scores = sorted(((sum(1.0 / df[x] for x in t & q), d) for d, t in toks.items()), reverse=True)
         if scores and scores[0][0] >= 1.5 and (len(scores) == 1 or scores[0][0] > scores[1][0]):
             return scores[0][1]
+        # one distinctive word is enough when it is used as a document name: "the broadband contract", "the Verizon agreement"
+        if scores and scores[0][0] >= 1.0 and (len(scores) == 1 or scores[0][0] > scores[1][0]):
+            for x in toks[scores[0][1]] & q:
+                if df[x] == 1 and x not in self._SCOPE_COMMON and re.search(
+                        rf"\b{re.escape(x)}\b\s+(?:contract|agreement|service|order|subscription|licen[cs]e|invoice)", question.lower()):
+                    return scores[0][1]
         return None
+
+    def _humanize_doc_labels(self, text: str) -> str:
+        """The prompt calls documents DOC1, DOC2 ... (file names stay private). Never show those labels to the user."""
+        rev = {a: self.store.docs.get(d, {}).get("display_title") or d for d, a in self._doc_alias.items()}
+        text = re.sub(r"\s*\((?:DOC\d+(?:\s*[,;&]\s*)?)+\)", "", text)          # "Mobile Agreement (DOC3)" -> "Mobile Agreement"
+        return re.sub(r"\bDOC(\d+)\b", lambda m: rev.get(f"DOC{m.group(1)}", m.group(0)), text)
 
     def _humanize_citations(self, text: str) -> str:
         """[Verizon_Dummy_PDPA_Contract#chunk-3] -> [Verizon_Dummy_PDPA_Contract.pdf, p. 1, lines 38-52, clauses 3.3-3.6]"""
@@ -357,6 +395,52 @@ class Session:
         self.audit.append("Redacted source viewed", role, {
             "chunk_id": chunk_id, "labels": sorted({b["label"] for b in blocks}), "blocks": len(blocks), "sent_to_llm": False})
         return blocks
+
+    @staticmethod
+    def _fix_citations(answer: str, chunks, san_texts) -> tuple[str, int]:
+        """Models sometimes cite the neighbouring chunk. If the figures in a sentence are not in the chunk it cites but are in
+        another retrieved chunk, re-point the citation to that chunk."""
+        norm = lambda t: re.sub(r"[\s,]+", "", t.lower())
+        texts = {c.record.chunk_id: norm(t) for c, t in zip(chunks, san_texts)}
+        out, last, fixed = [], 0, 0
+        for m in re.finditer(r"[\w.\-]+#chunk-\d+", answer):
+            cid = m.group(0)
+            start = max(answer.rfind("\n", 0, m.start()), answer.rfind(". ", 0, m.start()) + 1, 0)
+            sentence = answer[start:m.start()]
+            anchors = [norm(x) for x in re.findall(r"\d[\d,]*(?:\.\d+)?|\[[A-Z]+_\d+\]", sentence)]
+            anchors = [a for a in anchors if len(a) >= 3 or a.startswith("[")]
+            if cid in texts and anchors and not all(a in texts[cid] for a in anchors):
+                better = [c for c, t in texts.items() if all(a in t for a in anchors)]
+                if better:
+                    cid, fixed = better[0], fixed + 1
+            out.append(answer[last:m.start()] + cid)
+            last = m.end()
+        out.append(answer[last:])
+        return "".join(out), fixed
+
+    def _restricted_note(self, question: str, role: str, doc_ids, answer: str):
+        """'Not found' can really mean 'you may not read that section'. If the best match for the question sits in a
+        restricted section of a document this role can partly read, say so (group only, never the content)."""
+        if not NOT_FOUND.search(answer):
+            return None
+        docs = set(doc_ids) if doc_ids else set(self.store.docs)
+        name_tokens = {t for d in docs for t in re.split(r"[^a-z0-9]+", d.lower()) if t}   # words that only identify the file
+        terms = set(content_terms(question)) - name_tokens
+        if not terms:
+            return None
+        need = max(2, math.ceil(len(terms) / 2))
+        readable = {r.doc_id for r in self.store.records.values() if r.doc_id in docs and r.allowed(role)}
+        best: dict = {}
+        for r in self.store.records.values():
+            if r.doc_id in readable and r.group and not r.allowed(role):
+                hit = len(terms & set(tokenize(r.text)))
+                if hit >= need:
+                    best.setdefault(r.group, set()).add(r.doc_id)
+        if not best:
+            return None
+        where = "; ".join(f"{GROUP_LABELS.get(g, g)} ({', '.join(sorted(d))})" for g, d in sorted(best.items()))
+        return (f"This information looks like it is in a restricted section reserved for {where}. "
+                f"Your role ({role}) cannot read it, so it was not searched or sent to the AI.")
 
     @staticmethod
     def _redaction_note(question: str, chunks, answer: str):
