@@ -63,13 +63,21 @@ def main() -> int:
     ap.add_argument("--judge-provider", default=None, choices=["groq", "ollama"], help="LLM used for grading (default: same as --provider)")
     ap.add_argument("--ollama-model", default=None, help="model name when --provider ollama (default: env OLLAMA_MODEL)")
     ap.add_argument("--only", default=None, help="comma-separated case ids, e.g. T01,T05")
-    ap.add_argument("--cases", default=str(ROOT / "testcases" / "verizon_contract_testcases.json"))
+    ap.add_argument("--suite", choices=["verizon", "vendor"], default=None,
+                    help="verizon = 16 Verizon contract cases (default); vendor = 17 StarHub / Singtel / Microsoft cases")
+    ap.add_argument("--cases", default=None, help="path to a cases JSON file (overrides --suite)")
     args = ap.parse_args()
 
-    data = json.loads(Path(args.cases).read_text(encoding="utf-8"))
+    suites = {"verizon": "verizon_contract_testcases.json", "vendor": "procurement_testcases.json"}
+    cases_path = Path(args.cases) if args.cases else ROOT / "testcases" / suites[args.suite or "verizon"]
+    data = json.loads(cases_path.read_text(encoding="utf-8"))
     if args.only:
         wanted = {x.strip() for x in args.only.split(",")}
         data["cases"] = [c for c in data["cases"] if c["id"] in wanted]
+    print(f"[runner v3] cases: {cases_path.name} ({len(data['cases'])}) | answers by: {args.provider} | "
+          f"grading: {(args.judge_provider or args.provider) if args.judge else 'off'}")
+    if args.provider == "mock":
+        print("[runner v3] NOTE: provider is 'mock' (offline copy-lines model). Add  --provider groq --judge  for real answers and grading.")
     llm_kw = {"model": args.ollama_model} if args.provider == "ollama" and args.ollama_model else {}
     s = Session(workdir=tempfile.mkdtemp(), llm=make_llm(args.provider, **llm_kw))
     s.limiter = RateLimiter(max_calls=10**9)
