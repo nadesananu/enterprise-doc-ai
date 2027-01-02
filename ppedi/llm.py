@@ -136,6 +136,17 @@ class MockLLM(BaseLLM):
         return "From the retrieved context:\n" + "\n".join(lines)
 
 
+def wire_log(provider: str, model: str, system: str, user: str) -> None:
+    """Optional audit trail of EXACTLY what is handed to a cloud model. Enable with PPEDI_WIRE_LOG=1 (or a file path)."""
+    target = os.environ.get("PPEDI_WIRE_LOG")
+    if not target:
+        return
+    path = "results/wire_log.jsonl" if target.lower() in ("1", "true", "yes") else target
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write(json.dumps({"ts": round(time.time(), 3), "provider": provider, "model": model, "system": system, "user": user}) + "\n")
+
+
 class GroqLLM(BaseLLM):
     """Groq via langchain-groq. gpt-oss models are 'reasoning' models: they can spend the whole reply on hidden
     reasoning and return EMPTY text. We ask for low reasoning effort (env GROQ_REASONING_EFFORT) and, if a model still
@@ -180,6 +191,7 @@ class GroqLLM(BaseLLM):
         last_exc, saw_empty = None, False
         for m in self.models:  # automatic fallback (rate limit / model error / empty reply)
             try:
+                wire_log("groq", m, system, user)
                 out = self._clients[m].invoke([("system", system), ("human", user)])
                 text = out.content if isinstance(out.content, str) else str(out.content)
                 self.last_meta = {"model": m, "finish_reason": (getattr(out, "response_metadata", None) or {}).get("finish_reason"),
